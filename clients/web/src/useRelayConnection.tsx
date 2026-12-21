@@ -1,5 +1,11 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { connectRelays, splitRelayList, type RelayOps } from './multi_relay_transport';
+import {
+    MAX_RELAYS,
+    connectRelays,
+    parseRelayUrlList,
+    splitRelayList,
+    type RelayOps,
+} from './multi_relay_transport';
 import { relayAuthSignerFor } from './relay_auth';
 import { publishPrekeyForIdentity, type PersistedIdentity } from './identity';
 import type { StorageGate } from './storage';
@@ -35,6 +41,12 @@ const INITIAL_ATTEMPTS = 1 + INITIAL_BACKOFF_MS.length; // first try + retries
 /** A relay URL must be a ws:// or wss:// URL with a non-empty host portion. */
 export function isValidRelayUrl(url: string): boolean {
     return /^wss?:\/\/.+/i.test(url.trim());
+}
+
+/** True for a `ws://` relay on a host other than this machine. */
+function isUnencryptedRemoteRelay(url: string): boolean {
+    const { protocol, hostname } = new URL(url);
+    return protocol === 'ws:' && !['localhost', '127.0.0.1', '::1'].includes(hostname.toLowerCase());
 }
 
 export interface UseRelayConnectionResult {
@@ -202,6 +214,28 @@ export function RelayConnectionPanel({
             onRelayUrlChange('');
             return;
         }
+        // Several relays, separated by commas. One bad entry rejects the whole
+        // list, so a typo cannot silently shrink the set of relays in use.
+        const entries = splitRelayList(trimmed);
+        if (entries.length > 1) {
+            const urls = parseRelayUrlList(entries);
+            if (urls === null) {
+                setValidationError(
+                    new Set(entries).size > MAX_RELAYS
+                        ? `Too many relays — at most ${MAX_RELAYS}`
+                        : 'Invalid relay URL — every address must start with ws:// or wss://',
+                );
+                return;
+            }
+            setValidationError(null);
+            setWarning(
+                urls.some(isUnencryptedRemoteRelay)
+                    ? 'Unencrypted relay connection to non-localhost host may expose metadata'
+                    : null,
+            );
+            onRelayUrlChange(urls.join(', '));
+            return;
+        }
         if (!isValidRelayUrl(trimmed)) {
             setValidationError('Invalid relay URL — must start with ws:// or wss://');
             return;
@@ -290,6 +324,7 @@ export function RelayConnectionPanel({
                     Apply
                 </button>
             </form>
+            <p className="rail-relay-field-hint">Separate several relays with commas.</p>
             {validationError && (
                 <div className="rail-relay-validation" role="alert">
                     {validationError}
