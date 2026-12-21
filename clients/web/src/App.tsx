@@ -23,7 +23,15 @@ import { SealGlyph } from './design/SealGlyph';
 import { StorageGate } from './storage';
 import { getStorageKey, getStoragePassword } from './storage_key';
 import { loadOrGenerateIdentity, type PersistedIdentity } from './identity';
-import { getRelayWsUrl, RelayTransport } from './relay_transport';
+import { getRelayWsUrl } from './relay_transport';
+import {
+    clearRelayWsUrls,
+    connectRelays,
+    getRelayWsUrls,
+    saveRelayWsUrls,
+    splitRelayList,
+    type RelayOps,
+} from './multi_relay_transport';
 import { relayAuthSignerFor, type RelayAuthSigner } from './relay_auth';
 import { useRelayConnection, RelayConnectionPanel } from './useRelayConnection';
 import { applyDeviceListUpdate, type DeviceList, type DeviceListEntry } from './Conversation';
@@ -323,7 +331,7 @@ export default function App({ deviceList: deviceListProp }: { deviceList?: Devic
     // Relay endpoint, resolved at startup via getRelayWsUrl() (localStorage >
     // VITE_RELAY_WS_URL > dev default) and editable at runtime through the
     // relay panel. An empty field resets to that same resolution order.
-    const [relayUrl, setRelayUrl] = React.useState<string>(getRelayWsUrl());
+    const [relayUrl, setRelayUrl] = React.useState<string>(() => getRelayWsUrls().join(', '));
     const [copied, setCopied] = React.useState(false);
     const [view, setView] = React.useState<ViewId>('direct');
     // The active direct-conversation peer and their real remote identity key, reported by
@@ -437,13 +445,13 @@ export default function App({ deviceList: deviceListProp }: { deviceList?: Devic
     // instance is correct. Memoized on relayUrl so a runtime URL change is
     // picked up.
     const discoveryTransport = React.useMemo(
-        () => new RelayTransport(relayUrl, undefined, { getAuthSigner: () => authSignerRef.current }),
+        () => connectRelays(splitRelayList(relayUrl), undefined, { getAuthSigner: () => authSignerRef.current }),
         [relayUrl],
     );
     // Close the superseded discovery transport when relayUrl changes (same
     // ref-based pattern as the group transport above, so StrictMode's
     // mount→cleanup→mount does not close the live instance).
-    const prevDiscoveryTransportRef = React.useRef<RelayTransport | null>(null);
+    const prevDiscoveryTransportRef = React.useRef<RelayOps | null>(null);
     React.useEffect(() => {
         const prev = prevDiscoveryTransportRef.current;
         prevDiscoveryTransportRef.current = discoveryTransport;
@@ -795,7 +803,7 @@ export default function App({ deviceList: deviceListProp }: { deviceList?: Devic
     // handed it the direct loop's mail, which the group loop then dropped.
     // Memoized on relayUrl so a runtime URL change is picked up.
     const groupTransport = React.useMemo(
-        () => new RelayTransport(relayUrl, 'group', { getAuthSigner: () => authSignerRef.current }),
+        () => connectRelays(splitRelayList(relayUrl), 'group', { getAuthSigner: () => authSignerRef.current }),
         [relayUrl],
     );
 
@@ -805,7 +813,7 @@ export default function App({ deviceList: deviceListProp }: { deviceList?: Devic
     // the SAME memoized instance, so an unmount cleanup would close the live
     // transport and never reopen it. This only closes an instance that was
     // genuinely replaced.
-    const prevGroupTransportRef = React.useRef<RelayTransport | null>(null);
+    const prevGroupTransportRef = React.useRef<RelayOps | null>(null);
     React.useEffect(() => {
         const prev = prevGroupTransportRef.current;
         prevGroupTransportRef.current = groupTransport;
@@ -816,8 +824,8 @@ export default function App({ deviceList: deviceListProp }: { deviceList?: Devic
     // authenticates (no signer), so the relay cannot tie a sealed group
     // envelope to the identity that proved mailbox ownership on the pickup
     // socket. Same reasoning as the direct path's send socket.
-    const groupSendTransport = React.useMemo(() => new RelayTransport(relayUrl, 'group'), [relayUrl]);
-    const prevGroupSendTransportRef = React.useRef<RelayTransport | null>(null);
+    const groupSendTransport = React.useMemo(() => connectRelays(splitRelayList(relayUrl), 'group'), [relayUrl]);
+    const prevGroupSendTransportRef = React.useRef<RelayOps | null>(null);
     React.useEffect(() => {
         const prev = prevGroupSendTransportRef.current;
         prevGroupSendTransportRef.current = groupSendTransport;
@@ -825,6 +833,15 @@ export default function App({ deviceList: deviceListProp }: { deviceList?: Devic
     }, [groupSendTransport]);
 
     const handleRelayUrlChange = React.useCallback((url: string) => {
+        const urls = splitRelayList(url);
+        if (urls.length > 1) {
+            // Several relays: stored as a list, which takes precedence over the
+            // single-address override.
+            setRelayUrl(saveRelayWsUrls(urls).join(', '));
+            return;
+        }
+        // One relay or a reset: drop any stored list so it cannot shadow this choice.
+        clearRelayWsUrls();
         if (url === '') {
             // Reset: clear the override and fall back to the default resolution.
             localStorage.removeItem('relayWsUrl');
