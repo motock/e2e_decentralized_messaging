@@ -29,7 +29,11 @@ jobs:
         working-directory: clients/desktop-tauri
     steps:
       - uses: actions/checkout@v4
+      # Rust is pinned in every job below. A floating `stable` broke the lint job when a new
+      # compiler release added a lint; bump all six `toolchain:` values together, on purpose.
       - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: 1.100.1
       # libsignal-protocol's build.rs compiles protobufs via prost_build,
       # which needs a protoc binary on PATH — same as every other Rust job
       # in this workflow. Neither ubuntu-latest nor windows-latest ships one.
@@ -67,6 +71,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: 1.100.1
       - uses: arduino/setup-protoc@v3
         with:
           repo-token: ${{ secrets.GITHUB_TOKEN }}
@@ -87,6 +93,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
         with:
+          toolchain: 1.100.1
           components: rustfmt, clippy
       - uses: arduino/setup-protoc@v3
         with:
@@ -112,6 +119,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
         with:
+          toolchain: 1.100.1
           targets: wasm32-unknown-unknown
       - uses: arduino/setup-protoc@v3
         with:
@@ -129,6 +137,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
         with:
+          toolchain: 1.100.1
           targets: wasm32-unknown-unknown
       - uses: arduino/setup-protoc@v3
         with:
@@ -161,6 +170,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
         with:
+          toolchain: 1.100.1
           targets: wasm32-unknown-unknown
       - uses: arduino/setup-protoc@v3
         with:
