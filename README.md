@@ -53,7 +53,7 @@ No server ever sees plaintext or owns identity; relays are cryptographically bli
 ## Local development setup
 
 ### Prerequisites
-- Rust (stable toolchain) — `rustup toolchain install stable`
+- Rust 1.100.1 (the version CI pins in `.github/workflows/ci.yml`) — `rustup toolchain install 1.100.1`
 - `protoc` (Protocol Buffers compiler) — required to build the `spqr` (Sparse Post-Quantum
   Ratchet) dependency pulled in transitively by `libsignal`.
   - macOS: `brew install protobuf`

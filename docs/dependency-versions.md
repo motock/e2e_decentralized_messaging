@@ -14,7 +14,7 @@ supply chain is protected against tampering.
   mutable on the upstream repo (can be force-moved), while a `rev` is immutable independent of
   `Cargo.lock` or the `--locked` flag.
 - **License:** AGPL-3.0-only (already accounted for in `CONTRIBUTING.md` / `LICENSE`, PLAN.md §7/§10).
-- **MSRV:** Rust 1.88 (workspace toolchain is 1.96, satisfied).
+- **MSRV:** Rust 1.88 (workspace toolchain is 1.100.1, satisfied).
 - **Consumed by:** `core/crypto` (`core/crypto/Cargo.toml`).
 
 ### PQXDH availability
@@ -34,7 +34,7 @@ Per PLAN.md §6 ("Crypto" row): "X3DH (or PQXDH, post-quantum, if available in t
 - **Source:** crates.io
 - **Pinned version:** `0.56.0` (latest stable at time of pinning).
 - **License:** MIT
-- **MSRV:** Rust 1.83.0 (workspace toolchain is 1.96, satisfied).
+- **MSRV:** Rust 1.83.0 (workspace toolchain is 1.100.1, satisfied).
 - **Consumed by:** `core/transport` (`core/transport/Cargo.toml`).
 
 This story pins the **version only**, with default features. Feature selection (`noise`, `quic`,
