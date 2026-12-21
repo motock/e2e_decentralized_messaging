@@ -8,8 +8,8 @@
 //! rewriting call sites.
 //!
 //! Wire protocol (see `relay/src/ws.rs` module docs): JSON text frames, ops
-//! `challenge` / `publish_prekey` / `lookup_prekey` / `send_envelope` /
-//! `pickup_envelope`. Payloads (`bundle`, `envelope`, `challenge`,
+//! `challenge` / `authenticate` / `publish_prekey` / `lookup_prekey` /
+//! `send_envelope` / `pickup_envelope`. Payloads (`bundle`, `envelope`, `challenge`,
 //! `pow_solution`) are standard base64 WITH padding. Protected ops
 //! (`publish_prekey`, `send_envelope`) carry `challenge_id` (hex of the
 //! challenge nonce) plus `pow_solution` (base64 of the solution suffix); the
@@ -31,6 +31,8 @@ use std::time::Duration;
 
 use base64::engine::general_purpose::STANDARD as B64;
 use base64::Engine;
+use core_crypto::IdentityKeyPair;
+use core_protocol::relay_auth::{sign_relay_auth, RELAY_AUTH_NONCE_LEN};
 use futures_util::{SinkExt, StreamExt};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -74,6 +76,10 @@ pub enum RelayError {
     /// error `"QueueFull"`). The connection stays usable; a later send after
     /// the queue drains works.
     QueueFull,
+    /// The connection is not authorised for this mailbox: it has not
+    /// authenticated for it, or the relay refused the authentication (relay
+    /// wire error `"Unauthorized"`).
+    Unauthorized,
     /// The relay rejected the proof-of-work solution (`"PowFailed: ..."`) or
     /// no valid solution could be found for the issued challenge.
     PowFailed(String),
@@ -94,6 +100,7 @@ impl fmt::Display for RelayError {
             RelayError::NotFound => write!(f, "not found"),
             RelayError::Expired => write!(f, "expired"),
             RelayError::QueueFull => write!(f, "recipient mailbox queue is full"),
+            RelayError::Unauthorized => write!(f, "not authorised for this mailbox"),
             RelayError::PowFailed(msg) => write!(f, "PoW rejected: {msg}"),
             RelayError::Unreachable(msg) => write!(f, "relay unreachable: {msg}"),
             RelayError::ConnectionClosed => {
@@ -116,6 +123,8 @@ fn map_wire_error(error: &str) -> RelayError {
         RelayError::Expired
     } else if error == "QueueFull" {
         RelayError::QueueFull
+    } else if error == "Unauthorized" {
+        RelayError::Unauthorized
     } else if let Some(rest) = error.strip_prefix("PowFailed:") {
         RelayError::PowFailed(rest.trim().to_string())
     } else {
@@ -345,6 +354,36 @@ impl RelayClient {
         }
     }
 
+    /// Prove ownership of the mailbox `recipient_id` to the relay, so the
+    /// owner-only ops (`publish_prekey`, `pickup_envelope`) are accepted on this
+    /// connection while the relay enforces mailbox auth.
+    ///
+    /// The relay issues a challenge and this client signs its nonce with the
+    /// owner's identity key; no PoW is involved. Authentication is per
+    /// connection, and the relay accepts only the bare mailbox id that the
+    /// owner key binds (the standard base64 of its serialized identity key).
+    /// Any refusal is [`RelayError::Unauthorized`].
+    pub async fn authenticate(
+        &mut self,
+        recipient_id: &str,
+        owner: &IdentityKeyPair,
+    ) -> Result<(), RelayError> {
+        let (challenge_id, wire) = self.fetch_challenge(recipient_id).await?;
+        let (preimage, _difficulty) = parse_challenge_wire(&wire)?;
+        let nonce = challenge_nonce(&preimage)?;
+        let signature = sign_relay_auth(owner, recipient_id, nonce)
+            .map_err(|_| RelayError::Protocol("relay-auth signing failed".into()))?;
+        let req = json!({
+            "op": "authenticate",
+            "recipient_id": recipient_id,
+            "challenge_id": challenge_id,
+            "owner_key": B64.encode(owner.identity_key().serialize()),
+            "signature": B64.encode(signature),
+        });
+        let resp = self.round_trip(req).await?;
+        expect_ok(resp)
+    }
+
     /// Request a fresh PoW challenge, solve it, and return
     /// `(challenge_id, pow_solution)`.
     ///
@@ -357,6 +396,23 @@ impl RelayClient {
         &mut self,
         recipient_id: &str,
     ) -> Result<(String, String), RelayError> {
+        let (challenge_id, wire) = self.fetch_challenge(recipient_id).await?;
+        let (preimage, difficulty) = parse_challenge_wire(&wire)?;
+        // The solve is a CPU-bound loop of up to 2^difficulty SHA-256
+        // evaluations: run it on the blocking thread pool so a legitimate
+        // (but heavy) challenge can never pin a tokio async worker.
+        let solution = tokio::task::spawn_blocking(move || solve_pow(&preimage, difficulty))
+            .await
+            .map_err(|e| RelayError::PowFailed(format!("pow worker failed: {e}")))??;
+        Ok((challenge_id, B64.encode(solution)))
+    }
+
+    /// Request a challenge for `recipient_id` and return `(challenge_id, wire)`,
+    /// where `wire` is the raw challenge bytes (see [`parse_challenge_wire`]).
+    async fn fetch_challenge(
+        &mut self,
+        recipient_id: &str,
+    ) -> Result<(String, Vec<u8>), RelayError> {
         let req = json!({
             "op": "challenge",
             "recipient_id": recipient_id,
@@ -377,14 +433,7 @@ impl RelayClient {
         let wire = B64
             .decode(challenge_b64)
             .map_err(|e| RelayError::Protocol(format!("challenge base64: {e}")))?;
-        let (preimage, difficulty) = parse_challenge_wire(&wire)?;
-        // The solve is a CPU-bound loop of up to 2^difficulty SHA-256
-        // evaluations: run it on the blocking thread pool so a legitimate
-        // (but heavy) challenge can never pin a tokio async worker.
-        let solution = tokio::task::spawn_blocking(move || solve_pow(&preimage, difficulty))
-            .await
-            .map_err(|e| RelayError::PowFailed(format!("pow worker failed: {e}")))??;
-        Ok((challenge_id, B64.encode(solution)))
+        Ok((challenge_id, wire))
     }
 
     /// Send one request frame and await exactly one response frame, bounded by
@@ -512,6 +561,16 @@ pub fn parse_challenge_wire(wire: &[u8]) -> Result<(Vec<u8>, u32), RelayError> {
         )));
     }
     Ok((preimage, difficulty))
+}
+
+/// The challenge nonce: the tail of the preimage `context || nonce`, as returned by
+/// [`parse_challenge_wire`]. Bounds-checked, so a short preimage is a protocol error.
+fn challenge_nonce(preimage: &[u8]) -> Result<&[u8], RelayError> {
+    preimage
+        .len()
+        .checked_sub(RELAY_AUTH_NONCE_LEN)
+        .and_then(|start| preimage.get(start..))
+        .ok_or_else(|| RelayError::Protocol("challenge preimage shorter than its nonce".into()))
 }
 
 /// Solve the PoW: find the little-endian u64 suffix `s` minimizing work such
