@@ -18,6 +18,7 @@ pub mod double_ratchet;
 pub mod identity;
 pub mod prekey;
 pub mod ratchet_session;
+pub mod sealed_envelope;
 pub mod session;
 
 pub use ratchet_session::{DoubleRatchetSession, IdentityKeyPairExt, SessionError};
