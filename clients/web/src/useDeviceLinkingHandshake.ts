@@ -222,6 +222,16 @@ const REVOKE_UNAVAILABLE_MESSAGE =
  * reason as {@link SEND_FAILED_MESSAGE}: the thrown message must never reach the
  * UI.
  */
+/**
+ * How long the new device waits for the primary's response after showing its code.
+ *
+ * A person has to carry the code to the other device, enter it and continue there, so the
+ * wait is ten minutes: one pickup every two seconds, which stays well inside the relay's
+ * per-mailbox rate limit. `awaitLinkResponse` on its own defaults to five seconds in total.
+ */
+const LINK_RESPONSE_POLL_MS = 2000;
+const LINK_RESPONSE_MAX_ATTEMPTS = 300;
+
 const OWN_LIST_PUBLISH_FAILED_MESSAGE =
     'The device list was updated, but this screen could not record the new version. ' +
     'Retry the send to finish linking it, or revoke the pending device if it cannot be reached.';
@@ -357,6 +367,19 @@ export function useDeviceLinkingHandshake({
      * that arrives after Cancel can never open the confirmation panel.
      */
     const attemptRef = useRef(0);
+    /**
+     * Stops the in-flight wait for the primary's response. Dropping a late result is not
+     * enough: a wait left polling would pick the next attempt's response up from the relay,
+     * which deletes it, and then discard it.
+     */
+    const linkWaitAbortRef = useRef<AbortController | null>(null);
+    useEffect(
+        () => () => {
+            attemptRef.current += 1;
+            linkWaitAbortRef.current?.abort();
+        },
+        [],
+    );
 
     // The handshake needs a full prop set per role. When none of the handshake
     // props are supplied the screen keeps its local-only behaviour, so existing
@@ -427,11 +450,17 @@ export function useDeviceLinkingHandshake({
             //    The session must be the one `beginLinkRequest` created: that is
             //    the session whose bundle was published under the link key, so it
             //    is the only one that can decrypt the primary's response.
+            linkWaitAbortRef.current?.abort();
+            const waitAbort = new AbortController();
+            linkWaitAbortRef.current = waitAbort;
             const response = await awaitLinkResponse({
                 transport: transport!,
                 linkKey: request.linkKey,
                 receiverSession: request.receiverSession,
                 newDevicePublicKey: localIdentityKey,
+                maxAttempts: LINK_RESPONSE_MAX_ATTEMPTS,
+                delayMs: LINK_RESPONSE_POLL_MS,
+                signal: waitAbort.signal,
             });
             if (attempt !== attemptRef.current) return;
             // The id this device was assigned is only knowable from the verified
@@ -761,8 +790,9 @@ export function useDeviceLinkingHandshake({
     };
 
     const handleAbort = () => {
-        // Invalidate any in-flight handshake so a late response is dropped.
+        // Invalidate any in-flight handshake so a late response is dropped, and stop its wait.
         attemptRef.current += 1;
+        linkWaitAbortRef.current?.abort();
         setState(initialLinkingState());
         setMode(null);
         setScanInput('');
