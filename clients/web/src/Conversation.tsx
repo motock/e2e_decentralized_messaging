@@ -20,6 +20,7 @@ import {
 } from './session_persistence';
 import { connectRelays, getRelayWsUrls } from './multi_relay_transport';
 import { relayAuthSignerFor } from './relay_auth';
+import { bytesToBase64 } from './base64';
 import type { PersistedIdentity } from './identity';
 import './Conversation.css';
 
@@ -380,7 +381,7 @@ export const Conversation: React.FC<ConversationProps> = ({
                 }
 
                 // Dedup: the relay may return the same envelope on consecutive polls.
-                const envelopeKey = Buffer.from(envelope).toString('base64');
+                const envelopeKey = bytesToBase64(envelope);
                 if (seenEnvelopesRef.current.has(envelopeKey)) return;
                 seenEnvelopesRef.current.add(envelopeKey);
 

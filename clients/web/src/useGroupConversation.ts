@@ -7,6 +7,7 @@ import { getRelayWsUrl, RelayTransport } from './relay_transport';
 import type { GroupConversationProps, GroupTransport } from './GroupConversation';
 import type { DeviceListEntry } from './Conversation';
 import type { DiscoveryTransport } from './discovery';
+import { bytesToBase64 } from './base64';
 import {
     resolveGroupRecipients,
     isWellFormedIdentityKey,
@@ -787,7 +788,7 @@ export function useGroupConversation({
                 }
 
                 // Dedup: the relay may return the same envelope on consecutive polls.
-                const envelopeKey = Buffer.from(envelope).toString('base64');
+                const envelopeKey = bytesToBase64(envelope);
                 if (seenEnvelopesRef.current.has(envelopeKey)) return;
                 seenEnvelopesRef.current.add(envelopeKey);
 
