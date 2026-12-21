@@ -87,13 +87,14 @@ and §10, not v1).
   replay of ciphertext.
 - **Not trusted to**: protect against a compromised endpoint (a device that already has the
   plaintext or the session keys), or against a user skipping safety-number verification.
-- **Sealed Sender caveat**: Sealed Sender is designed but **not used by any shipped client**:
-  the web and desktop clients send the cleartext sender hash described in §4.5. The rest of this
-  bullet describes the design. Sealed Sender hides the cryptographic sender field from whoever
-  handles the envelope, but it provides no sender *authentication* to that handler and does
-  not hide the sender's network identity (source IP / libp2p peer ID at the time it pushes the
-  envelope). It is a confidentiality control on one field, not a network-anonymity guarantee —
-  see §4.5 and §5.1.
+- **Sealed 1:1 envelope caveat**: the web and desktop clients seal every 1:1 direct envelope to
+  the recipient's identity key, in a project-specific layer (`core/crypto/src/sealed_envelope.rs`,
+  `spec/v0.md` §5). It is **not** libsignal's Sealed Sender API and has no sender certificate, so
+  it gives the relay no sender *authentication*: the recipient's inner libsignal session is what
+  authenticates the sender. It does not hide the sender's network identity (source IP at the time
+  the client connects). It is a confidentiality control on the sender identity, not a
+  network-anonymity guarantee. `core/transport/src/sealed_sender.rs` is not used by any client.
+  Group and device-linking messages are not sealed. See §4.5 and §5.1.
 - **Metadata that still leaks at this layer**: message size (padding is a Phase 9 item, not
   v1) and approximate timing of encrypt/decrypt operations to anyone who already has
   ciphertext — i.e., this layer protects *content*, not *traffic shape*.
@@ -104,13 +105,12 @@ and §10, not v1).
   or out-of-order envelopes safely (fail closed, never fall back to plaintext).
 - **Not trusted to**: hide the *existence* of an envelope from anything that handles it in
   transit — envelope headers needed for routing (recipient routing hint, timestamp, size) are
-  visible to relays and DHT peers by necessity. Sealed Sender, which is designed to hide the
-  *sender* but is not used by any shipped client, would not hide the *recipient* or the
-  *existence* of a message either.
+  visible to relays and DHT peers by necessity. The sealed 1:1 envelope hides the *sender* of a
+  1:1 message from the relay, but not the *recipient* or the *existence* of a message.
 - **Metadata exposure**: recipient identity/routing hint, approximate envelope size, delivery
-  timestamp are visible to the relay that stores/forwards it. Sender identity is also visible
-  to the relay today (see §4.5), as it is to the recipient (by design — the recipient must
-  decrypt and authenticate the sender).
+  timestamp are visible to the relay that stores/forwards it. The sender is hidden from the relay
+  for 1:1 envelopes and visible for group and device-linking envelopes (see §4.5). The recipient
+  always learns the sender, by design: the recipient must decrypt and authenticate the sender.
 
 ### 4.3 Storage layer (SQLCipher, local keys/sessions/messages)
 
@@ -139,8 +139,8 @@ and §10, not v1).
 ### 4.5 Relay layer (self-hostable store-and-forward node)
 
 - **Trusted to**: store and forward opaque ciphertext envelopes for offline delivery, within a bounded TTL, without being able to decrypt them. The relay's state now persists across restarts; envelopes survive restarts and are retained only until their TTL expires, enforced by wall‑clock expiry. The store uses plain SQLite via rusqlite without SQLCipher, so there is no at‑rest encryption; this is an accepted limitation because the relay only holds sender‑encrypted ciphertext and the threat model already assumes a relay can read its own storage.
-- **Explicitly not trusted with**: message content (protected by the E2E layer above it, independent of relay behavior). The sender identity is not protected from the relay today; Sealed Sender is designed to hide it, but no shipped client uses it. A relay is assumed **actively malicious** in this model, not merely curious — see §5.1.
-- **Metadata exposure**: **Sender identity is visible to the relay today.** Every 1:1 envelope that the web and desktop clients send begins with a 32-byte SHA-256 hash of the sender's serialized public identity key, followed by a 1-byte message-type tag and the raw libsignal ciphertext. The hash is not encrypted. A mailbox id is the base64 of an account's 33-byte public identity key, so a relay can hash every mailbox id it has seen and match the 32-byte prefix to a sender account. A first-contact (PreKey) message also carries the sender's identity key in the unencrypted libsignal PreKey header. A client authenticates for its own mailbox on the same WebSocket connection it sends from (`authenticate`, spec/v0.md §6.2), so the relay can link every envelope sent on that connection to the sender's identity key, whatever the envelope contents. The relay also sees the recipient routing hint, envelope size/count, connection timing and source IP of whoever connects to push/pull envelopes, and the retention of undelivered envelopes for up to the TTL window. A relay can therefore correlate "who connected, when, with what envelope size" for every message. Abuse control (a sender flooding a relay) is the separate proof‑of‑work/rate‑limiting item in `PLAN.md` §3 and §10.
+- **Explicitly not trusted with**: message content (protected by the E2E layer above it, independent of relay behavior). For 1:1 envelopes the sender identity is sealed from the relay (§4.1, §4.5 metadata); for group and device-linking envelopes it is not. A relay is assumed **actively malicious** in this model, not merely curious — see §5.1.
+- **1:1 sender identity is sealed from the relay.** Each 1:1 direct envelope is sealed to the recipient's identity key, so the relay sees neither the sender's identity hash nor the sender's identity key in a first-contact PreKey header. The residual metadata exposure for 1:1 traffic is as follows. The web client sends 1:1 envelopes, and looks up a peer's prekey bundle and device list, on a WebSocket that never authenticates; it authenticates only on the separate socket it picks mail up from. The desktop client opens a fresh unauthenticated connection per send and authenticates only on its pickup connection. The relay still sees the recipient mailbox id, envelope size and timing (no padding is applied), the envelope kind tag (`direct`), and the client's IP address on both sockets. A relay can therefore correlate a sending socket with an authenticated socket from the same address, or by timing. It also sees connection timing and the retention of undelivered envelopes for up to the TTL window. Group messages are not sealed: sender-key envelopes and their per-member fan-out, and device-linking messages, carry no sealed layer, so the relay can identify their sender. A mailbox id is the base64 of the owner's 33-byte public identity key. Abuse control (a sender flooding a relay) is the separate proof‑of‑work/rate‑limiting item in `PLAN.md` §3 and §10.
 - **Enforces**: mailbox ownership. Draining a mailbox and replacing its prekey bundle or discovery blob require a per-connection proof (`authenticate`, spec/v0.md §6.2) that the connection holds the identity key the mailbox id is bound to; proof of work alone no longer suffices.
 
 ### 4.55 Web client layer (browser/WASM: reduced threat model)
@@ -182,17 +182,17 @@ compromised by an attacker who gains full read/write access to its storage and l
 
 - **Cannot do**: decrypt message content (Signal Protocol E2E), forge a valid envelope that the
   recipient's session state will accept (integrity-protected).
-- **Can do**: identify the sender account of every 1:1 envelope it handles, from the cleartext
-  sender hash and, for first contact, the PreKey header identity key (§4.5); link every envelope
-  sent on an authenticated connection to that connection's identity key; infer the sender of a
-  group message from the cleartext member keys, since the sender is the one member left out
-  (§4.5, spec/v0.md §7.2); see recipient routing hints, envelope sizes and arrival/pickup
+- **Can do**: infer the sender of a group message from the cleartext member keys, since the
+  sender is the one member left out (§4.5, spec/v0.md §7.2), and identify the sender of a
+  device-linking message; for 1:1 envelopes, see only the sending connection's source IP and
+  timing, and correlate that with an authenticated pickup connection from the same address or time
+  window (§4.5); see recipient routing hints, envelope sizes and arrival/pickup
   timestamps for everything it handles; correlate connection source IPs with recipient hints over time to
   build a partial social/usage graph for users who route through it; drop, delay, duplicate,
   or reorder envelopes (availability/integrity-of-delivery attack, not confidentiality); 
   refuse service entirely (DoS against users who depend on that relay).
 - **Mitigation already in design**: relays are swappable (§ Locked decisions in `PLAN.md`) —
-  a single malicious relay cannot prevent delivery if the client retries via another relay or direct P2P. Sealed Sender, if a client used it, would bound what a compromised relay learns about the sender; no shipped client uses it, so that bound does not apply today. Wall‑clock TTL enforcement bounds how long a compromised relay can retain undelivered envelopes.
+  a single malicious relay cannot prevent delivery if the client retries via another relay or direct P2P. The sealed 1:1 envelope (§4.1) bounds what a compromised relay learns about the sender of a 1:1 message: the sender identity is not visible to it, though the sending IP and timing are. Group and device-linking messages get no such bound. Wall‑clock TTL enforcement bounds how long a compromised relay can retain undelivered envelopes.
 - **Residual risk / open item**: a relay that is the *only* one a recipient is reachable
   through can still mount a targeted denial-of-service or timing-correlation attack; relay
   diversity is a deployment-level mitigation, not a protocol guarantee, and should be called
@@ -285,9 +285,9 @@ compromising any endpoint.
   well-positioned observer (e.g., one watching both ends of a conversation) can perform timing
   correlation to link sender and recipient activity even without reading any envelope contents.
 - **Mitigation already in design**: Noise transport encryption prevents trivial content/SNI-
-  style inspection. Sealed Sender, once a client uses it, would prevent the relay itself (a
-  privileged observer) from reading sender identity; no shipped client uses it, so the relay
-  can read sender identity today (§4.5).
+  style inspection. The sealed 1:1 envelope keeps the sender identity of 1:1 messages from the
+  relay itself, a privileged observer (§4.5). Group and device-linking messages are not sealed,
+  so the relay can read their sender.
 - **Residual risk / open item**: no traffic padding or cover traffic in v1, so message timing
   and size remain a side channel; optional Tor/mixnet transport is explicitly deferred to
   Phase 9 (`PLAN.md` §7, §10). Until then, a network observer's traffic-analysis capability
@@ -299,8 +299,8 @@ compromising any endpoint.
 
 | Layer | Sees content? | Sees sender identity? | Sees recipient identity? | Sees timing/volume? |
 |---|---|---|---|---|
-| Crypto/Protocol (E2E) | No | Envelope carries a cleartext sender hash (§4.5) | Necessarily, to route | N/A (this is the layer being measured against) |
-| Relay (malicious) | No | Yes (cleartext sender hash; Sealed Sender not wired in) | Yes (routing hint) | Yes |
+| Crypto/Protocol (E2E) | No | 1:1: No, sealed to the recipient (§4.5). Groups and device linking: not sealed | Necessarily, to route | N/A (this is the layer being measured against) |
+| Relay (malicious) | No | 1:1: No (sealed), but source IP and timing are visible. Groups and device linking: Yes | Yes (routing hint) | Yes |
 | DHT peer (malicious) | No | N/A (no message transits the DHT) | Yes (the identity being looked up) | Yes (query timing) |
 | Network observer | No | No (Noise hides it from off-path observers) | No (Noise), but can correlate via timing | Yes |
 | Lost/stolen device (unlocked) | Yes (local history) | Yes (it's the user's own device) | Yes | Yes (local history) |
@@ -308,9 +308,10 @@ compromising any endpoint.
 No layer below the device boundary ever sees message plaintext. The dominant residual risk
 across this entire design is **traffic-analysis metadata** (who/when/how-much, not what) —
 this is consistent with the "Metadata via DHT participation" risk already flagged in
-`PLAN.md` §10 and is the primary motivation for the Phase 9 hardening items. Sealed Sender and
-padding are implemented as library code but are not wired into any client; both remain open
-hardening items, along with optional Tor/mixnet transport.
+`PLAN.md` §10 and is the primary motivation for the Phase 9 hardening items. The sealed 1:1 envelope
+is wired into the web and desktop clients. Sealed Sender (`core/transport/src/sealed_sender.rs`) and
+padding are library code that no client uses; both remain open hardening items, along with optional
+Tor/mixnet transport. Group and device-linking messages are not sealed.
 
 ---
 

@@ -58,7 +58,7 @@ decentralized transport we control**, rather than adopting a federated protocol'
 ### Layer responsibilities
 - **Crypto** — `libsignal` used as-is. X3DH (or **PQXDH**, post-quantum, if available in the pinned
   version) for async session setup; Double Ratchet for 1:1 forward secrecy; Sender Keys for groups;
-  **Sealed Sender** so relays can't see who sent a message. We do **not** roll our own crypto.
+  a **sealed 1:1 envelope** so relays can't see who sent a 1:1 message (group and device-linking messages are not sealed; the residual exposure is in `docs/threat-model.md` §4.5). We do **not** roll our own crypto.
 - **Protocol** — session lifecycle, prekey management, message envelopes. Wire format is **Protocol
   Buffers** with an explicit, versioned, published spec so third-party clients can interoperate.
 - **Storage** — encrypted local store via SQLCipher (`rusqlite`). Holds identity/session/prekey state
@@ -148,7 +148,8 @@ deliberately describes the finished design; read it as the destination, not a st
 What exists and is tested right now (see the per-crate tests and `docs/threat-model.md`):
 
 - **Built:** the Rust core (`core/crypto`, `core/protocol`, `core/storage`, `core/transport`,
-  including Sealed Sender and padding), the standalone relay (`relay/`), the UniFFI and WASM
+  including the sealed 1:1 envelope in use by the web and desktop clients, and the Sealed Sender and
+  padding library code, which no client uses), the standalone relay (`relay/`), the UniFFI and WASM
   bindings, the web client (`clients/web`), and the desktop client (`clients/desktop-tauri`).
   This includes the multi-device wire shapes: the primary-signed device list in
   `core/protocol/src/device_list.rs`, the signed revocation record and per-device fan-out in
@@ -193,8 +194,8 @@ Recommended first vertical slice to de-risk: **Phases 1 → 5 for 1:1 messaging 
 - **Fail closed:** any crypto/verification error denies — never silently sends plaintext or accepts an
   unverified key.
 - **Defense in depth:** Noise transport encryption *under* the E2E Signal layer; relays are blind
-  (Sealed Sender); local store encrypted at rest.
-- **Data minimization:** relays store only ciphertext envelopes with short TTLs and no sender identity.
+  (1:1 envelopes are sealed; see `docs/threat-model.md` §4.5); local store encrypted at rest.
+- **Data minimization:** relays store only ciphertext envelopes with short TTLs. For 1:1 envelopes they hold no sender identity; group and device-linking envelopes are not sealed (`docs/threat-model.md` §4.5).
 - **No security by obscurity:** the protocol spec is public; security rests on the crypto, not hidden paths.
 - **Audit logging** (relay/node side): connection/abuse events with identifiers and outcomes only — never
   payloads or content.
