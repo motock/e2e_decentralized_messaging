@@ -53,6 +53,8 @@ use protocol::group::{GroupMember, GroupSession};
 
 mod device_list;
 pub use device_list::*;
+mod relay_auth;
+pub use relay_auth::*;
 
 /// A structured, JS-visible error — the WASM analogue of desktop's `ShellError`. Every core
 /// `Result::Err` that crosses the WASM boundary is mapped to this type so JS code can switch on
