@@ -298,7 +298,10 @@ async fn send_message_inner(
     view(&conversation, &peer, delivered)
 }
 
-/// Drain the relay mailbox for `peer`, decrypting each envelope into the conversation.
+/// Drain this device's own relay mailbox, decrypting each envelope into the conversation.
+///
+/// Envelopes are picked up from this device's own authenticated mailbox; `peer` selects which
+/// stored session decrypts them and which conversation they are recorded under.
 ///
 /// A successful decrypt is recorded as a received message. A failed decrypt is recorded as a
 /// visible failure entry ([`crate::ui::Message::decrypt_failure`]) — never dropped, because a
@@ -327,10 +330,12 @@ async fn receive_and_decrypt_inner(
     let identity = load_identity_keypair(&dir)?;
     let mut session = load_session(&store, &identity, &peer).await?;
     let mut client = RelayClient::connect_config(&config).await?;
+    let own_mailbox =
+        crate::own_mailbox::authenticate_own_mailbox(&mut client, identity.as_libsignal()).await?;
 
     loop {
         match client
-            .pickup_envelope(&peer, Some(EnvelopeKind::Direct))
+            .pickup_envelope(&own_mailbox, Some(EnvelopeKind::Direct))
             .await
         {
             Ok(envelope) => {
