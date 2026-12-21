@@ -44,3 +44,5 @@ tokio = { version = "1", features = ["rt", "macros"] }
 # crate-level types directly. Dev-only — does not widen the public `crypto` API.
 libsignal-protocol.workspace = true
 rand.workspace = true
+# Property tests over the parsers that take relay- or client-supplied bytes.
+proptest = "1"

@@ -43,3 +43,5 @@ thiserror = "1"
 # Only used by a test that simulates a caller already running inside a tokio
 # current-thread runtime (`fanout_works_from_inside_a_current_thread_runtime`).
 tokio = { version = "1", features = ["rt"] }
+# Property tests over the parsers that take relay- or client-supplied bytes.
+proptest = "1"
