@@ -1,4 +1,5 @@
-// Real-browser smoke test: two Chrome profiles exchange one message each way through a real relay.
+// Real-browser smoke test: three Chrome profiles talk through a real relay. It covers a message
+// each way, a second new contact reaching the same person, a reload, and a three-person group.
 //
 // The unit tests run in Node, where the page's Content-Security-Policy does not apply and Node
 // globals such as `Buffer` exist. This script loads the built `dist/` in headless Chrome instead,
@@ -20,7 +21,7 @@ import path from 'node:path';
 const RELAY_WS_PORT = 8000; // the web client's built-in default relay is ws://localhost:8000
 const RELAY_P2P_PORT = 4801;
 const PAGE_PORT = 4873;
-const DEBUG_PORTS = { alice: 9331, bob: 9332 };
+const DEBUG_PORTS = { alice: 9331, bob: 9332, carol: 9333 };
 const STEP_TIMEOUT_MS = 60_000;
 
 const distDir = path.resolve(process.env.DIST_DIR ?? 'dist');
@@ -131,7 +132,7 @@ async function openBrowser(name) {
 
     await call('Runtime.enable');
     await call('Page.navigate', { url: `http://127.0.0.1:${PAGE_PORT}/` });
-    return { name, evaluate, problems };
+    return { name, evaluate, problems, reload: () => call('Page.reload') };
 }
 
 /** Poll `expression` in the page until it is truthy; fail with what the page shows otherwise. */
@@ -159,6 +160,13 @@ const clickButton = (label) => `(() => {
     button.click();
     return true;
 })()`;
+const clickTestId = (testId) => `(() => {
+    const element = document.querySelector(${JSON.stringify(`[data-testid="${testId}"]`)});
+    if (!element || element.disabled) return false;
+    element.click();
+    return true;
+})()`;
+const hasTestId = (testId) => `!!document.querySelector(${JSON.stringify(`[data-testid="${testId}"]`)})`;
 const pageShows = (text) => `document.body.innerText.includes(${JSON.stringify(text)})`;
 const RECIPIENT_ID = `(() => {
     const element = document.querySelector('.rail-recipient-id code');
@@ -171,6 +179,32 @@ async function sendMessage(from, recipientId, text) {
     await waitFor(from, clickButton('Send'), 'an enabled Send button');
 }
 
+/** Wait until the profile has an identity and a relay connection; returns its recipient ID. */
+async function ready(browser) {
+    const id = await waitFor(browser, RECIPIENT_ID, 'an identity');
+    await waitFor(browser, pageShows('Relay connected'), 'a relay connection');
+    return id;
+}
+
+/**
+ * Groups have no invitation: a member sees group messages only after creating the group in their
+ * own client and adding every other member, so each profile does exactly that.
+ */
+async function joinGroup(browser, otherIds) {
+    await waitFor(browser, clickButton('Group'), 'the Group view');
+    await waitFor(browser, clickTestId('create-group-button'), 'the Create Group button');
+    for (const id of otherIds) {
+        await waitFor(browser, typeInto('input[placeholder="Recipient ID"]', id), 'the group member field');
+        await waitFor(browser, clickTestId('add-peer-button'), 'the Add Peer button');
+        await waitFor(browser, hasTestId(`remove-peer-${id}`), `group member ${id.slice(0, 8)}`);
+    }
+}
+
+async function sendGroupMessage(from, text) {
+    await waitFor(from, typeInto('input[placeholder="Type a group message"]', text), 'the group message field');
+    await waitFor(from, clickTestId('group-send-button'), 'the group Send button');
+}
+
 async function main() {
     if (!chromeBin) fail('no Chrome found; set CHROME_BIN');
     if (!existsSync(path.join(distDir, 'index.html'))) fail(`no built web client at ${distDir}; run npm run build`);
@@ -181,19 +215,45 @@ async function main() {
         await startRelay();
         const alice = await openBrowser('alice');
         const bob = await openBrowser('bob');
+        const carol = await openBrowser('carol');
 
-        const aliceId = await waitFor(alice, RECIPIENT_ID, 'an identity');
-        const bobId = await waitFor(bob, RECIPIENT_ID, 'an identity');
-        if (aliceId === bobId) fail('both profiles got the same identity');
-        await waitFor(alice, pageShows('Relay connected'), 'a relay connection');
-        await waitFor(bob, pageShows('Relay connected'), 'a relay connection');
+        const aliceId = await ready(alice);
+        const bobId = await ready(bob);
+        const carolId = await ready(carol);
+        if (new Set([aliceId, bobId, carolId]).size !== 3) fail('two profiles got the same identity');
 
+        // A message each way.
         await sendMessage(alice, bobId, 'smoke: alice to bob');
         await waitFor(bob, pageShows('smoke: alice to bob'), "alice's message");
         await sendMessage(bob, aliceId, 'smoke: bob to alice');
         await waitFor(alice, pageShows('smoke: bob to alice'), "bob's message");
-
         console.log('browser smoke: two profiles exchanged a message each way');
+
+        // A second new contact reaches the same person from the same published key bundle.
+        await sendMessage(carol, bobId, 'smoke: carol to bob');
+        await waitFor(bob, pageShows('smoke: carol to bob'), "carol's message (a second new contact)");
+        console.log('browser smoke: a second new contact reached the same person');
+
+        // A reload keeps the identity, the history and the session.
+        await bob.reload();
+        await sleep(1000);
+        if ((await ready(bob)) !== bobId) fail('bob has a different identity after a reload');
+        await waitFor(bob, pageShows('smoke: alice to bob'), 'the earlier message after a reload');
+        await sendMessage(alice, bobId, 'smoke: alice to bob after reload');
+        await waitFor(bob, pageShows('smoke: alice to bob after reload'), "alice's message after a reload");
+        console.log('browser smoke: identity, history and session survived a reload');
+
+        // A three-person group.
+        await joinGroup(alice, [bobId, carolId]);
+        await joinGroup(bob, [aliceId, carolId]);
+        await joinGroup(carol, [aliceId, bobId]);
+        await sendGroupMessage(alice, 'smoke: alice to the group');
+        await waitFor(bob, pageShows('smoke: alice to the group'), "alice's group message");
+        await waitFor(carol, pageShows('smoke: alice to the group'), "alice's group message");
+        await sendGroupMessage(bob, 'smoke: bob to the group');
+        await waitFor(alice, pageShows('smoke: bob to the group'), "bob's group message");
+        await waitFor(carol, pageShows('smoke: bob to the group'), "bob's group message");
+        console.log('browser smoke: three profiles exchanged group messages');
     } finally {
         server.close();
     }

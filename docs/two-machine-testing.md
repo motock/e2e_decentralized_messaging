@@ -186,7 +186,8 @@ mixed-content policies.
 - The web client opened as `http://localhost:<port>` on each machine,
   connecting to the relay over **`ws://`** at the relay's LAN IP. This is the
   configuration this guide describes. CI checks the localhost case in a real
-  browser (`clients/web/scripts/browser_smoke.mjs`).
+  browser (`clients/web/scripts/browser_smoke.mjs`); see **Known limits** for
+  what that covers.
 
 **What does NOT work without additional setup:**
 
@@ -334,6 +335,33 @@ See **[PLAN.md §5](../PLAN.md)** (the "Web caveat" callout) and
 client is suitable for testing and for threat models where browser-based
 key storage is acceptable; it is not equivalent to the native clients'
 security posture.
+
+---
+
+## Group conversations
+
+Groups have no invitation or join step. A person sees a group's messages only
+after creating the group in their own client and adding every other member, so
+**every** member does this in the **Group** view:
+
+1. Click **Create Group**.
+2. For each other member, paste their recipient ID into the **Recipient ID**
+   field and click **Add Peer**. Each one must appear in the member list.
+
+Once every member lists the same people, a message that one of them sends
+appears for the others. A member who has not done this sees nothing and gets no
+notice of having been added.
+
+## Known limits
+
+- **Changing relays.** The keys a client publishes stay on a relay for up to a
+  day after the client stops using it. A contact who lists that relay ahead of
+  the ones you still use delivers to it, sees "Sent", and you never receive the
+  message. Tell your contacts when you change relays.
+- **What CI checks in a real browser.** `clients/web/scripts/browser_smoke.mjs`
+  covers a message each way, a second new contact, a reload and a three-person
+  group. Device linking, backup, safety-number verification and several relays
+  are not checked there.
 
 ---
 
