@@ -43,6 +43,10 @@ const RELAY_CONFIG_FLAG: &str = "--relay-config";
 /// CLI flag opting in to a plain `ws://` relay on a non-loopback host.
 const ALLOW_INSECURE_WS_FLAG: &str = "--allow-insecure-ws";
 
+/// The most relays one configuration may list. A client dials each of them, so the list is
+/// bounded rather than open-ended.
+pub const MAX_RELAYS: usize = 8;
+
 /// The sources a relay address may come from, in precedence order.
 ///
 /// `Default` means "nothing configured, insecure ws NOT allowed" — the
@@ -137,20 +141,20 @@ where
 /// something asks for the relay, not as a failed launch.
 #[derive(Debug, Clone)]
 pub struct RelayConfigState {
-    config: Option<RelayConfig>,
+    configs: Vec<RelayConfig>,
     error: Option<RelayConfigError>,
 }
 
 impl RelayConfigState {
     /// Resolve `sources` into either a usable config or the reason there is none.
     pub fn resolve(sources: RelaySources) -> Self {
-        match resolve_relay_config(&sources) {
-            Ok(config) => Self {
-                config: Some(config),
+        match resolve_relay_configs(&sources) {
+            Ok(configs) => Self {
+                configs,
                 error: None,
             },
             Err(error) => Self {
-                config: None,
+                configs: Vec::new(),
                 error: Some(error),
             },
         }
@@ -167,9 +171,14 @@ impl RelayConfigState {
         }))
     }
 
-    /// The validated relay address, when one is configured.
+    /// The first validated relay address, when one is configured.
     pub fn config(&self) -> Option<&RelayConfig> {
-        self.config.as_ref()
+        self.configs.first()
+    }
+
+    /// Every validated relay address, in configured order. Empty when none is usable.
+    pub fn configs(&self) -> &[RelayConfig] {
+        &self.configs
     }
 
     /// Why no address is usable, when there is none.
@@ -180,7 +189,7 @@ impl RelayConfigState {
     /// The validated address, or the stored failure — the fail-closed accessor
     /// for callers that cannot proceed without a relay.
     pub fn require(&self) -> Result<&RelayConfig, RelayConfigError> {
-        match (&self.config, &self.error) {
+        match (self.configs.first(), &self.error) {
             (Some(config), _) => Ok(config),
             (None, Some(error)) => Err(error.clone()),
             (None, None) => Err(RelayConfigError::NotConfigured),
@@ -201,6 +210,8 @@ pub enum RelayConfigError {
     /// The config file is missing, unreadable, not JSON, or has no
     /// non-empty `relay_url` string.
     InvalidConfigFile(String),
+    /// The address list names more than [`MAX_RELAYS`] distinct relays. Carries the count.
+    TooManyRelays(usize),
 }
 
 impl fmt::Display for RelayConfigError {
@@ -223,19 +234,36 @@ impl fmt::Display for RelayConfigError {
             RelayConfigError::InvalidConfigFile(msg) => {
                 write!(f, "invalid relay config file: {msg}")
             }
+            RelayConfigError::TooManyRelays(count) => write!(
+                f,
+                "too many relay addresses: {count} configured, at most {MAX_RELAYS} allowed"
+            ),
         }
     }
 }
 
 impl std::error::Error for RelayConfigError {}
 
-/// Resolve the relay address from `sources`, honouring the documented
+/// Resolve the first relay address from `sources`, honouring the documented
 /// precedence (CLI > env > config file).
 ///
 /// The first present source wins and is the only one validated/read. With no
 /// source at all this returns [`RelayConfigError::NotConfigured`] — it never
-/// falls back to a default host.
+/// falls back to a default host. When the winning source lists several
+/// addresses (see [`resolve_relay_configs`]) every one must be valid.
 pub fn resolve_relay_config(sources: &RelaySources) -> Result<RelayConfig, RelayConfigError> {
+    resolve_relay_configs(sources).map(|mut configs| configs.remove(0))
+}
+
+/// Resolve every relay address from `sources`.
+///
+/// The winning source (CLI > env > config file) may hold one address or a
+/// comma-separated list. Entries are trimmed, empty entries are skipped, and a
+/// repeated address is kept once, in first-seen order. Fails closed: if any
+/// entry is invalid the whole list is rejected, so a typo cannot silently
+/// shrink the set of relays in use. The result is never empty, and holds at
+/// most [`MAX_RELAYS`] addresses.
+pub fn resolve_relay_configs(sources: &RelaySources) -> Result<Vec<RelayConfig>, RelayConfigError> {
     let raw = if let Some(cli) = non_empty(sources.cli.as_deref()) {
         cli.to_string()
     } else if let Some(env) = non_empty(sources.env.as_deref()) {
@@ -246,7 +274,22 @@ pub fn resolve_relay_config(sources: &RelaySources) -> Result<RelayConfig, Relay
         return Err(RelayConfigError::NotConfigured);
     };
 
-    validate_relay_url(&raw, sources.allow_insecure_ws)
+    let mut configs: Vec<RelayConfig> = Vec::new();
+    for entry in raw.split(',').map(str::trim).filter(|e| !e.is_empty()) {
+        let config = validate_relay_url(entry, sources.allow_insecure_ws)?;
+        if !configs.contains(&config) {
+            configs.push(config);
+        }
+    }
+    if configs.is_empty() {
+        return Err(RelayConfigError::InvalidUrl(format!(
+            "{raw:?}: no relay address in the list"
+        )));
+    }
+    if configs.len() > MAX_RELAYS {
+        return Err(RelayConfigError::TooManyRelays(configs.len()));
+    }
+    Ok(configs)
 }
 
 /// Validate a relay URL.

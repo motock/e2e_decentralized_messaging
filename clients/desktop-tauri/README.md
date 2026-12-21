@@ -47,6 +47,11 @@ The desktop client reads the relay URL from the following sources (in order of p
 
 See `src-tauri/src/relay_config.rs` for the exact parsing logic.
 
+The winning source may hold several relay addresses separated by commas (at
+most 8). Every entry must be valid, or the whole list is rejected. In this
+version only the first address is used until multi-relay sending and receiving
+lands.
+
 Plain `ws://` relays are only accepted on loopback hosts (`localhost`,
 `127.0.0.0/8`, `[::1]`). To point the client at a plain `ws://` relay on a
 non-loopback host — e.g. a relay on another machine on your LAN — pass the
