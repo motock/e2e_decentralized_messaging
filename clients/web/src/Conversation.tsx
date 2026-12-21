@@ -231,6 +231,13 @@ export const Conversation: React.FC<ConversationProps> = ({
                         : null,
             }),
     );
+    // Non-owner ops (send, prekey lookup) go out on a socket that never
+    // authenticates, so the relay cannot tie a sealed envelope to the identity
+    // that proved ownership of a mailbox on the pickup socket. An injected
+    // transport is used for both roles.
+    const sendTransportRef = useRef<Pick<ConversationTransport, 'lookupPrekey' | 'sendEnvelope'>>(
+        transport ?? new RelayTransport(getRelayWsUrl(), 'direct'),
+    );
     // Receiver-side session for decrypting inbound envelopes. Injected by the
     // caller (App.tsx) via the `receiverSession` prop — this is the SAME session
     // whose prekey bundle was published to the relay, so envelopes encrypted to
@@ -504,7 +511,7 @@ export const Conversation: React.FC<ConversationProps> = ({
                     // peer id; every other device keeps `peer:deviceId`.
                     const address =
                         env.device_id === 0 ? trimmedPeerId : `${trimmedPeerId}:${env.device_id}`;
-                    await transportRef.current.sendEnvelope(address, env.envelope);
+                    await sendTransportRef.current.sendEnvelope(address, env.envelope);
                 }
 
                 const msg: Message = {
@@ -585,7 +592,7 @@ export const Conversation: React.FC<ConversationProps> = ({
 
                 let bundleBytes: Uint8Array;
                 try {
-                    bundleBytes = await transportRef.current.lookupPrekey(trimmedPeerId);
+                    bundleBytes = await sendTransportRef.current.lookupPrekey(trimmedPeerId);
                 } catch {
                     setStatus('Peer not found');
                     return;
@@ -648,7 +655,7 @@ export const Conversation: React.FC<ConversationProps> = ({
                 return;
             }
 
-            await transportRef.current.sendEnvelope(trimmedPeerId, envelope);
+            await sendTransportRef.current.sendEnvelope(trimmedPeerId, envelope);
 
             const msg: Message = {
                 id: Math.random().toString(36).substr(2, 9),
