@@ -53,6 +53,13 @@
 //!   envelope, one per call; `NotFound` when nothing acceptable is queued, and
 //!   `Expired` once when only expired envelopes remained (they are
 //!   discarded, so the next call reports `NotFound`).
+//! - `{"op":"authenticate","recipient_id":"<id>","challenge_id":"<hex>","owner_key":"<base64>","signature":"<base64>"}`
+//!   → `{"ok":true}` or `{"ok":false,"error":"Unauthorized|InvalidBase64|RateLimitExceeded|TooManyMailboxes"}`.
+//!   Proves the connection holds the owner key for `recipient_id`: `owner_key` is the
+//!   33-byte serialized identity key, `signature` the XEdDSA signature over
+//!   `b"e2e:relay-auth:v1" || u32_be(len(recipient_id)) || recipient_id || nonce`, and
+//!   `challenge_id` a challenge from the `challenge` op (consumed on use). Authorises
+//!   that one mailbox for this connection only.
 //!
 //! The PoW challenge is issued out-of-band: the relay exposes a `challenge` op that
 //! returns the challenge wire bytes (see `pow::Challenge::to_wire`). The browser solves
@@ -70,6 +77,9 @@
 //!   relay stores and echoes verbatim), not a view into the payload: the ciphertext
 //!   bytes are passed through untouched, byte for byte.
 //! - **Data minimization**: no envelope or bundle contents are logged.
+//! - **Owner-only ops**: when `enforce_mailbox_auth` is set, `pickup_envelope`,
+//!   `publish_prekey` and `publish_discovery` require a per-connection `authenticate`
+//!   for the exact recipient id; otherwise they are refused as `Unauthorized`.
 //! - **Audit logging**: PoW failures and rate-limit violations are logged at WARN level
 //!   with the operation and a truncated recipient_id (first 8 chars), never the payload.
 
@@ -97,6 +107,16 @@ use crate::store::{
 #[path = "discovery.rs"]
 mod discovery;
 
+// The `authenticate` op and the owner-only gate (RELAY-AUTH). A child module so
+// it reads the private challenge map and stores without widening them.
+#[path = "ws_authenticate.rs"]
+mod authenticate_op;
+#[path = "ws_test_listener.rs"]
+mod test_listener;
+pub use crate::mailbox_auth::ConnectionAuth;
+#[doc(hidden)]
+pub use test_listener::start_ws_listener_for_test_with_state;
+
 /// Default TTL for stored prekey bundles (24h).
 const DEFAULT_PREKEY_TTL: Duration = Duration::from_secs(86400);
 /// Default TTL for stored Sealed Sender envelopes (7 days).
@@ -109,6 +129,12 @@ const POW_CONTEXT: &[u8] = b"ws-relay-v1";
 /// (re-queueing foreign-kind envelopes) before reporting `NotFound`. Generous:
 /// the per-recipient queue is capped at `DEFAULT_MAX_ENVELOPES_PER_RECIPIENT`.
 const MAX_PICKUP_SCAN: usize = 1024;
+/// Whether listeners built by this module refuse the owner-only ops
+/// (`pickup_envelope`, `publish_prekey`, `publish_discovery`) on a connection
+/// that has not authenticated for that mailbox. Copied into
+/// [`WsState::enforce_mailbox_auth`] by every constructor; no CLI flag or env
+/// var changes it.
+const ENFORCE_MAILBOX_AUTH_BY_DEFAULT: bool = false;
 
 /// Shared state for the WS listener: the store, rate limiter, and active PoW challenges.
 ///
@@ -147,6 +173,11 @@ pub struct WsState {
     /// relay has already destructively dequeued. Keying by recipient keeps each
     /// member's tag independent.
     pub envelope_kinds: Mutex<std::collections::HashMap<String, EnvelopeKind>>,
+    /// When set, the owner-only ops are refused on a connection that has not
+    /// authenticated for the exact recipient id (see `ws_authenticate.rs`).
+    /// Tests set it; production listeners take [`ENFORCE_MAILBOX_AUTH_BY_DEFAULT`].
+    #[doc(hidden)]
+    pub enforce_mailbox_auth: bool,
 }
 
 /// SHA-256 hex digest of `bytes` — the envelope half of the key under which an
@@ -291,6 +322,7 @@ impl WsState {
             challenges: Mutex::new(std::collections::HashMap::new()),
             envelope_kinds: Mutex::new(std::collections::HashMap::new()),
             envelope_ttl: DEFAULT_ENVELOPE_TTL,
+            enforce_mailbox_auth: ENFORCE_MAILBOX_AUTH_BY_DEFAULT,
         }
     }
 }
@@ -301,6 +333,13 @@ impl WsState {
 pub enum WsRequest {
     #[serde(rename = "challenge")]
     Challenge { recipient_id: String },
+    #[serde(rename = "authenticate")]
+    Authenticate {
+        recipient_id: String,
+        challenge_id: String, // hex of challenge nonce
+        owner_key: String,    // base64 of the 33-byte serialized identity key
+        signature: String,    // base64 of the XEdDSA signature
+    },
     #[serde(rename = "publish_prekey")]
     PublishPrekey {
         recipient_id: String,
@@ -586,12 +625,23 @@ fn prekey_store_error_response(e: StoreError) -> WsResponse {
     }
 }
 
+/// Handle one request as a fresh, unauthenticated connection. With
+/// enforcement on, an owner-only op through this entry point is refused.
+pub async fn handle_request(req: WsRequest, state: &Arc<WsState>) -> WsResponse {
+    handle_request_on_connection(req, state, &mut ConnectionAuth::new()).await
+}
+
 /// Handle a single WS request against the shared state.
 ///
 /// This is the security-critical path: PoW and rate-limit gates are enforced here
 /// before any store/pickup operation. Failures return an error response and do NOT
-/// perform the requested operation (fail closed / deny by default).
-pub async fn handle_request(req: WsRequest, state: &Arc<WsState>) -> WsResponse {
+/// perform the requested operation (fail closed / deny by default). `auth` holds the
+/// mailboxes this connection has authenticated for, and dies with the connection.
+pub async fn handle_request_on_connection(
+    req: WsRequest,
+    state: &Arc<WsState>,
+    auth: &mut ConnectionAuth,
+) -> WsResponse {
     // Rate-limit identity: use the recipient_id as the identity key. This is the
     // same per-identity model as the libp2p path.
     let now = Duration::from_secs(
@@ -628,12 +678,38 @@ pub async fn handle_request(req: WsRequest, state: &Arc<WsState>) -> WsResponse 
             WsResponse::ok_challenge(challenge_id, b64_encode(&wire))
         }
 
+        WsRequest::Authenticate {
+            recipient_id,
+            challenge_id,
+            owner_key,
+            signature,
+        } => {
+            authenticate_op::handle_authenticate(
+                state,
+                auth,
+                now,
+                recipient_id,
+                challenge_id,
+                owner_key,
+                signature,
+            )
+            .await
+        }
+
         WsRequest::PublishPrekey {
             recipient_id,
             bundle,
             challenge_id,
             pow_solution,
         } => {
+            if let Some(refusal) = authenticate_op::refuse_unless_authorised(
+                state,
+                auth,
+                &recipient_id,
+                "publish_prekey",
+            ) {
+                return refusal;
+            }
             // 1. Rate limit
             {
                 let mut rl = state.rate_limiter.lock().await;
@@ -676,6 +752,14 @@ pub async fn handle_request(req: WsRequest, state: &Arc<WsState>) -> WsResponse 
             challenge_id,
             pow_solution,
         } => {
+            if let Some(refusal) = authenticate_op::refuse_unless_authorised(
+                state,
+                auth,
+                &recipient_id,
+                "publish_discovery",
+            ) {
+                return refusal;
+            }
             // 1. Rate limit
             {
                 let mut rl = state.rate_limiter.lock().await;
@@ -696,8 +780,9 @@ pub async fn handle_request(req: WsRequest, state: &Arc<WsState>) -> WsResponse 
                 );
                 return WsResponse::err(format!("PowFailed: {e}"));
             }
-            // 3. Decode the blob. The relay never parses or verifies its contents —
-            // it is opaque end-to-end-encrypted bytes.
+            // 3. Decode the blob. The relay stores it without parsing it here;
+            // `authenticate` later parses an account's stored device list to bind a
+            // linked-device mailbox.
             let discovery_bytes = match b64_decode(&discovery) {
                 Ok(b) => b,
                 Err(e) => return WsResponse::err(format!("InvalidBase64: {e}")),
@@ -862,6 +947,14 @@ pub async fn handle_request(req: WsRequest, state: &Arc<WsState>) -> WsResponse 
         }
 
         WsRequest::PickupEnvelope { recipient_id, kind } => {
+            if let Some(refusal) = authenticate_op::refuse_unless_authorised(
+                state,
+                auth,
+                &recipient_id,
+                "pickup_envelope",
+            ) {
+                return refusal;
+            }
             // Pickup is a read — rate-limited but no PoW required.
             {
                 let mut rl = state.rate_limiter.lock().await;
@@ -1022,6 +1115,7 @@ async fn verify_pow(
 /// Handle a single WebSocket connection.
 async fn handle_connection(stream: WebSocketStream<TcpStream>, state: Arc<WsState>) {
     let mut ws = stream;
+    let mut auth = ConnectionAuth::new();
     while let Some(msg_result) = ws.next().await {
         match msg_result {
             Ok(Message::Text(text)) => {
@@ -1036,7 +1130,7 @@ async fn handle_connection(stream: WebSocketStream<TcpStream>, state: Arc<WsStat
                         continue;
                     }
                 };
-                let resp = handle_request(req, &state).await;
+                let resp = handle_request_on_connection(req, &state, &mut auth).await;
                 let resp_json = serde_json::to_string(&resp)
                     .unwrap_or_else(|_| r#"{"ok":false,"error":"InternalError"}"#.to_string());
                 if ws.send(Message::Text(resp_json.into())).await.is_err() {
@@ -1450,10 +1544,11 @@ impl WsRelayClient {
 
     /// Publish an opaque discovery blob for the given recipient.
     ///
-    /// The relay never parses the blob — it is end-to-end-encrypted bytes. The
-    /// server caps it at `discovery::MAX_DISCOVERY_BLOB_BYTES` and rejects an
-    /// oversize publish with `DiscoveryTooLarge` *before* touching the stored
-    /// blob, so a failed oversize publish leaves the previous blob intact.
+    /// The relay stores the blob without parsing it; it reads an account's stored
+    /// device list only when a linked device authenticates. The server caps it at
+    /// `discovery::MAX_DISCOVERY_BLOB_BYTES` and rejects an oversize publish with
+    /// `DiscoveryTooLarge` *before* touching the stored blob, so a failed oversize
+    /// publish leaves the previous blob intact.
     pub async fn publish_discovery(
         &mut self,
         recipient_id: &str,

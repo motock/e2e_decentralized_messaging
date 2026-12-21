@@ -1,9 +1,11 @@
 //! Opaque discovery-blob storage for the relay.
 //!
-//! A *discovery blob* is an end-to-end-encrypted, client-produced payload that a
-//! peer publishes under its own `recipient_id` so that other peers can fetch it
-//! later (multi-device discovery). The relay is deliberately **blind**: it never
-//! parses, decodes, or verifies the blob — it only enforces a size cap and a TTL.
+//! A *discovery blob* is a client-produced payload that a peer publishes under its own
+//! `recipient_id` so that other peers can fetch it later (multi-device discovery). In
+//! practice it is the account primary's signed device list (spec/v0.md §7.1). Publishing
+//! stores the blob without parsing it, enforcing only a size cap and a TTL. The
+//! `authenticate` op (`ws_authenticate.rs`) reads an account's stored blob to bind a
+//! linked-device mailbox.
 //!
 //! Storage is keyed by [`discovery_key`] in a dedicated namespace so discovery
 //! blobs can never collide with prekey bundles or mailbox envelopes.
