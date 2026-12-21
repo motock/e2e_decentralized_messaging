@@ -66,6 +66,7 @@ vi.mock('../../../core/bindings/wasm/pkg/index.js', () => ({
     create_receiver_session: () => ({ _mock: 'receiver-session' }),
     publish_bundle_bytes: () => new Uint8Array([1, 2, 3, 4, 5]),
     derive_safety_number: () => '00000 00000',
+    sign_relay_auth: () => new Uint8Array(64),
 }));
 vi.mock('../src/wasm_init', () => ({ ensureWasmInit: async () => {} }));
 

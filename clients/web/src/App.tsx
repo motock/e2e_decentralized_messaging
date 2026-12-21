@@ -24,6 +24,7 @@ import { StorageGate } from './storage';
 import { getStorageKey, getStoragePassword } from './storage_key';
 import { loadOrGenerateIdentity, type PersistedIdentity } from './identity';
 import { getRelayWsUrl, RelayTransport } from './relay_transport';
+import { relayAuthSignerFor, type RelayAuthSigner } from './relay_auth';
 import { useRelayConnection, RelayConnectionPanel } from './useRelayConnection';
 import { applyDeviceListUpdate, type DeviceList, type DeviceListEntry } from './Conversation';
 import {
@@ -309,6 +310,10 @@ export function parseAccountDeviceLink(raw: unknown): AccountDeviceLink | null {
 
 export default function App({ deviceList: deviceListProp }: { deviceList?: DeviceList } = {}) {
     const [identity, setIdentity] = React.useState<PersistedIdentity | null>(null);
+    // The app-wide transports are memoised on relayUrl, so they read the signer
+    // through this ref: it always holds the signer for the identity in this render.
+    const authSignerRef = React.useRef<RelayAuthSigner | null>(null);
+    authSignerRef.current = identity ? relayAuthSignerFor(identity.handle) : null;
     // The encrypted store opened for identity loading, held so the relay
     // connection can persist/restore the receiver session through it. It is
     // set in the same synchronous block as `identity` so a single render
@@ -431,7 +436,7 @@ export default function App({ deviceList: deviceListProp }: { deviceList?: Devic
     // instance is correct. Memoized on relayUrl so a runtime URL change is
     // picked up.
     const discoveryTransport = React.useMemo(
-        () => new RelayTransport(relayUrl),
+        () => new RelayTransport(relayUrl, undefined, { getAuthSigner: () => authSignerRef.current }),
         [relayUrl],
     );
     // Close the superseded discovery transport when relayUrl changes (same
@@ -788,7 +793,7 @@ export default function App({ deviceList: deviceListProp }: { deviceList?: Devic
     // handed it the direct loop's mail, which the group loop then dropped.
     // Memoized on relayUrl so a runtime URL change is picked up.
     const groupTransport = React.useMemo(
-        () => new RelayTransport(relayUrl, 'group'),
+        () => new RelayTransport(relayUrl, 'group', { getAuthSigner: () => authSignerRef.current }),
         [relayUrl],
     );
 
