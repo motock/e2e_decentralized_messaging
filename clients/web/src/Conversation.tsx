@@ -19,6 +19,7 @@ import {
     RECEIVER_RECORD_ID,
 } from './session_persistence';
 import { getRelayWsUrl, RelayTransport } from './relay_transport';
+import { relayAuthSignerFor } from './relay_auth';
 import type { PersistedIdentity } from './identity';
 import './Conversation.css';
 
@@ -217,8 +218,18 @@ export const Conversation: React.FC<ConversationProps> = ({
     // the two receive loops stop consuming each other's mail. An injected
     // transport is used as-is (tests inject kindless mocks; a missing kind then
     // falls through to this loop's decrypt, which is the fail-closed policy).
+    // The default transport reads the identity through this ref so its signer
+    // follows the latest `identity` prop, as the App-level transports do.
+    const identityForAuthRef = useRef(identity);
+    identityForAuthRef.current = identity;
     const transportRef = useRef<ConversationTransport>(
-        transport ?? new RelayTransport(getRelayWsUrl(), 'direct'),
+        transport ??
+            new RelayTransport(getRelayWsUrl(), 'direct', {
+                getAuthSigner: () =>
+                    identityForAuthRef.current
+                        ? relayAuthSignerFor(identityForAuthRef.current.handle)
+                        : null,
+            }),
     );
     // Receiver-side session for decrypting inbound envelopes. Injected by the
     // caller (App.tsx) via the `receiverSession` prop — this is the SAME session

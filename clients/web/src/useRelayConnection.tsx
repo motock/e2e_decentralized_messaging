@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { RelayTransport } from './relay_transport';
+import { relayAuthSignerFor } from './relay_auth';
 import { publishPrekeyForIdentity, type PersistedIdentity } from './identity';
 import type { StorageGate } from './storage';
 import type { SessionHandle } from '../../../core/bindings/wasm/pkg/index.js';
@@ -97,7 +98,11 @@ export function useRelayConnection(
 
         const tick = async () => {
             if (cancelled) return;
-            if (!transport) transport = new RelayTransport(relayUrl);
+            if (!transport) {
+                transport = new RelayTransport(relayUrl, undefined, {
+                    getAuthSigner: () => relayAuthSignerFor(identity.handle),
+                });
+            }
 
             // Only flip to "connecting" during the initial burst. During the
             // periodic retries we leave an "unreachable" status in place so the
