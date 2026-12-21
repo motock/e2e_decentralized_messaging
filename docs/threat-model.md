@@ -95,9 +95,11 @@ and §10, not v1).
   the client connects). It is a confidentiality control on the sender identity, not a
   network-anonymity guarantee. `core/transport/src/sealed_sender.rs` is not used by any client.
   Group and device-linking messages are not sealed. See §4.5 and §5.1.
-- **Metadata that still leaks at this layer**: message size (padding is a Phase 9 item, not
-  v1) and approximate timing of encrypt/decrypt operations to anyone who already has
-  ciphertext — i.e., this layer protects *content*, not *traffic shape*.
+- **Metadata that still leaks at this layer**: message size and approximate timing of
+  encrypt/decrypt operations to anyone who already has ciphertext — i.e., this layer protects
+  *content*, not *traffic shape*. Sealed 1:1 messages are padded to 256-byte blocks before the
+  ratchet (`spec/v0.md` §5), so their length is hidden only to that granularity. Group and
+  device-linking messages are not padded.
 
 ### 4.2 Protocol layer (session lifecycle, prekey management, envelope format)
 
@@ -140,7 +142,7 @@ and §10, not v1).
 
 - **Trusted to**: store and forward opaque ciphertext envelopes for offline delivery, within a bounded TTL, without being able to decrypt them. The relay's state now persists across restarts; envelopes survive restarts and are retained only until their TTL expires, enforced by wall‑clock expiry. The store uses plain SQLite via rusqlite without SQLCipher, so there is no at‑rest encryption; this is an accepted limitation because the relay only holds sender‑encrypted ciphertext and the threat model already assumes a relay can read its own storage.
 - **Explicitly not trusted with**: message content (protected by the E2E layer above it, independent of relay behavior). For 1:1 envelopes the sender identity is sealed from the relay (§4.1, §4.5 metadata); for group and device-linking envelopes it is not. A relay is assumed **actively malicious** in this model, not merely curious — see §5.1.
-- **1:1 sender identity is sealed from the relay.** Each 1:1 direct envelope is sealed to the recipient's identity key, so the relay sees neither the sender's identity hash nor the sender's identity key in a first-contact PreKey header. The residual metadata exposure for 1:1 traffic is as follows. The web client sends 1:1 envelopes, and looks up a peer's prekey bundle and device list, on a WebSocket that never authenticates; it authenticates only on the separate socket it picks mail up from. The desktop client opens a fresh unauthenticated connection per send and authenticates only on its pickup connection. The relay still sees the recipient mailbox id, envelope size and timing (no padding is applied), the envelope kind tag (`direct`), and the client's IP address on both sockets. A relay can therefore correlate a sending socket with an authenticated socket from the same address, or by timing. It also sees connection timing and the retention of undelivered envelopes for up to the TTL window. Group messages are not sealed: sender-key envelopes and their per-member fan-out, and device-linking messages, carry no sealed layer, so the relay can identify their sender. A mailbox id is the base64 of the owner's 33-byte public identity key. Abuse control (a sender flooding a relay) is the separate proof‑of‑work/rate‑limiting item in `PLAN.md` §3 and §10.
+- **1:1 sender identity is sealed from the relay.** Each 1:1 direct envelope is sealed to the recipient's identity key, so the relay sees neither the sender's identity hash nor the sender's identity key in a first-contact PreKey header. The residual metadata exposure for 1:1 traffic is as follows. The web client sends 1:1 envelopes, and looks up a peer's prekey bundle and device list, on a WebSocket that never authenticates; it authenticates only on the separate socket it picks mail up from. The desktop client opens a fresh unauthenticated connection per send and authenticates only on its pickup connection. The relay still sees the recipient mailbox id, envelope size and timing, the envelope kind tag (`direct`), and the client's IP address on both sockets. For 1:1 messages the length is hidden only to 256-byte granularity, because the plaintext is padded before the ratchet; timing is still visible. Group and device-linking messages are not padded, so their exact length is visible. A relay can therefore correlate a sending socket with an authenticated socket from the same address, or by timing. It also sees connection timing and the retention of undelivered envelopes for up to the TTL window. Group messages are not sealed: sender-key envelopes and their per-member fan-out, and device-linking messages, carry no sealed layer, so the relay can identify their sender. A mailbox id is the base64 of the owner's 33-byte public identity key. Abuse control (a sender flooding a relay) is the separate proof‑of‑work/rate‑limiting item in `PLAN.md` §3 and §10.
 - **Enforces**: mailbox ownership. Draining a mailbox and replacing its prekey bundle or discovery blob require a per-connection proof (`authenticate`, spec/v0.md §6.2) that the connection holds the identity key the mailbox id is bound to; proof of work alone no longer suffices.
 
 ### 4.55 Web client layer (browser/WASM: reduced threat model)
@@ -288,8 +290,9 @@ compromising any endpoint.
   style inspection. The sealed 1:1 envelope keeps the sender identity of 1:1 messages from the
   relay itself, a privileged observer (§4.5). Group and device-linking messages are not sealed,
   so the relay can read their sender.
-- **Residual risk / open item**: no traffic padding or cover traffic in v1, so message timing
-  and size remain a side channel; optional Tor/mixnet transport is explicitly deferred to
+- **Residual risk / open item**: 1:1 messages are padded only to 256-byte blocks, group and
+  device-linking messages are not padded, and there is no cover traffic in v1, so message timing
+  and the size bucket remain a side channel; optional Tor/mixnet transport is explicitly deferred to
   Phase 9 (`PLAN.md` §7, §10). Until then, a network observer's traffic-analysis capability
   should be stated plainly to users in-app, not implied away by "it's encrypted."
 
@@ -309,9 +312,11 @@ No layer below the device boundary ever sees message plaintext. The dominant res
 across this entire design is **traffic-analysis metadata** (who/when/how-much, not what) —
 this is consistent with the "Metadata via DHT participation" risk already flagged in
 `PLAN.md` §10 and is the primary motivation for the Phase 9 hardening items. The sealed 1:1 envelope
-is wired into the web and desktop clients. Sealed Sender (`core/transport/src/sealed_sender.rs`) and
-padding are library code that no client uses; both remain open hardening items, along with optional
-Tor/mixnet transport. Group and device-linking messages are not sealed.
+is wired into the web and desktop clients, and sealed 1:1 messages are padded to 256-byte blocks
+(`core/crypto/src/message_padding.rs`). Sealed Sender (`core/transport/src/sealed_sender.rs`) is
+library code that no client uses. Padding of group and device-linking messages, Sealed Sender, and
+optional Tor/mixnet transport remain open hardening items. Group and device-linking messages are
+not sealed.
 
 ---
 
