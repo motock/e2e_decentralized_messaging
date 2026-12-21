@@ -1,9 +1,9 @@
 //! WebSocket `authenticate` op and the owner-only gate (RELAY-AUTH-3).
 //!
 //! A connection proves it holds an owner key by signing a challenge; the relay binds the
-//! key to a recipient id and records the mailbox for that connection only. With
-//! enforcement off (the production default) the owner-only ops still work without
-//! authenticating; with enforcement on they are refused unless the connection has
+//! key to a recipient id and records the mailbox for that connection only. Enforcement
+//! is on by default; with it explicitly turned off the owner-only ops still work without
+//! authenticating. With enforcement on they are refused unless the connection has
 //! authenticated for the exact recipient id.
 //!
 //! These tests drive the public wire protocol only.
