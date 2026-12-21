@@ -201,7 +201,9 @@ compromised by an attacker who gains full read/write access to its storage and l
   - (c) a linked device stops being able to authenticate once its account's stored device list
     expires (7-day discovery TTL), until the primary republishes it;
   - (d) a malicious relay can simply ignore enforcement. This control protects users from other
-    relay clients, not from the relay operator.
+    relay clients, not from the relay operator;
+  - (e) revoking a linked device cuts its relay access from its next owner-only op, but envelopes
+    it already picked up are not recalled.
 
 ### 5.2 Malicious DHT peer
 

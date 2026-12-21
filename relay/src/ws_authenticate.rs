@@ -2,8 +2,10 @@
 //!
 //! A connection proves it holds an owner key by signing a challenge. The binding decision
 //! lives in `mailbox_auth`; this module wires it to the challenge map, the discovery store
-//! and the wire responses, and holds the gate that refuses owner-only ops until the
-//! connection has authenticated for that exact mailbox.
+//! and the wire responses, and holds the gate that refuses owner-only ops unless the
+//! connection has authenticated for that exact mailbox and the binding still holds. The
+//! binding is re-read from the discovery store on every owner-only op, so a linked device
+//! removed from its account's device list is refused on its next op.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -68,14 +70,7 @@ pub(super) async fn handle_authenticate(
         challenge.nonce(),
         &owner_bytes,
         &signature_bytes,
-        |account| match discovery::load_blob(&state.prekeys, account) {
-            Ok(blob) => Some(blob),
-            Err(StoreError::Io(msg)) => {
-                warn!("ws: discovery store io error during authenticate: {msg}");
-                None
-            }
-            Err(_) => None,
-        },
+        |account| load_device_list(state, account),
     );
 
     match result {
@@ -94,6 +89,18 @@ pub(super) async fn handle_authenticate(
     }
 }
 
+/// The account's stored device list, or `None` when it is absent, expired or unreadable.
+fn load_device_list(state: &WsState, account: &str) -> Option<Vec<u8>> {
+    match discovery::load_blob(&state.prekeys, account) {
+        Ok(blob) => Some(blob),
+        Err(StoreError::Io(msg)) => {
+            warn!("ws: discovery store io error during authenticate: {msg}");
+            None
+        }
+        Err(_) => None,
+    }
+}
+
 /// Maps a binding failure to its wire error. Only the authorisation cap is distinguishable;
 /// every other failure is the same generic `Unauthorized`, so a caller learns nothing about
 /// which check failed.
@@ -105,21 +112,33 @@ fn wire_error(failure: AuthFailure) -> &'static str {
 }
 
 /// `None` when the op may proceed. Otherwise the `Unauthorized` refusal for an owner-only
-/// op on a connection that has not authenticated for `recipient_id`. Only enforced when
-/// `enforce_mailbox_auth` is set.
+/// op on a connection that has not authenticated for `recipient_id`, or whose binding for
+/// `recipient_id` no longer holds. The binding is re-checked against the device list stored
+/// now. Only enforced when `enforce_mailbox_auth` is set.
 pub(super) fn refuse_unless_authorised(
     state: &WsState,
     auth: &ConnectionAuth,
     recipient_id: &str,
     op: &'static str,
 ) -> Option<WsResponse> {
-    if !state.enforce_mailbox_auth || auth.is_authorised(recipient_id) {
+    if !state.enforce_mailbox_auth {
         return None;
     }
-    warn!(
-        recipient = %truncate_id(recipient_id),
-        op,
-        "ws: unauthenticated owner-only op refused"
-    );
+    if auth.is_still_bound(recipient_id, |account| load_device_list(state, account)) {
+        return None;
+    }
+    if auth.is_authorised(recipient_id) {
+        warn!(
+            recipient = %truncate_id(recipient_id),
+            op,
+            "ws: owner-only op refused, mailbox binding no longer holds"
+        );
+    } else {
+        warn!(
+            recipient = %truncate_id(recipient_id),
+            op,
+            "ws: unauthenticated owner-only op refused"
+        );
+    }
     Some(WsResponse::err("Unauthorized"))
 }
