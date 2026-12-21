@@ -30,7 +30,7 @@ import {
     generate_identity,
     create_receiver_session,
     publish_bundle_bytes,
-    decrypt_message,
+    decrypt_message_sealed,
     IdentityHandle,
 } from '../../../core/bindings/wasm/pkg/index.js';
 
@@ -132,7 +132,7 @@ describe('Conversation session establishment and encrypted send', () => {
 
         await waitFor(() => expect(capturedEnvelope).not.toBeNull());
 
-        const decrypted = decrypt_message(bobSession, capturedEnvelope!);
+        const decrypted = decrypt_message_sealed(bobSession, capturedEnvelope!);
         expect(new TextDecoder().decode(decrypted)).toBe('secret message for bob');
     });
 

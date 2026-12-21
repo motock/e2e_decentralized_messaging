@@ -1,11 +1,11 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
     establish_session_from_bundle,
-    encrypt_message,
-    decrypt_message,
+    encrypt_message_sealed,
+    decrypt_message_sealed,
     bundle_identity_key_bytes,
     fanout_establish,
-    fanout_encrypt,
+    fanout_encrypt_sealed,
     FanoutDeviceInput,
     SessionHandle,
 } from '../../../core/bindings/wasm/pkg/index.js';
@@ -381,7 +381,7 @@ export const Conversation: React.FC<ConversationProps> = ({
                 // we surface a warning and never render any plaintext.
                 let plaintext: Uint8Array;
                 try {
-                    plaintext = decrypt_message(receiverSessionRef.current, envelope);
+                    plaintext = decrypt_message_sealed(receiverSessionRef.current, envelope);
                 } catch (e) {
                     const msg = describeError(e);
                     console.warn('decrypt failed for picked-up envelope', { error: msg });
@@ -496,7 +496,7 @@ export const Conversation: React.FC<ConversationProps> = ({
                     identity.handle as unknown as Parameters<typeof fanout_establish>[0],
                     inputs,
                 );
-                const envelopes = fanout_encrypt(handle, plaintextBytes);
+                const envelopes = fanout_encrypt_sealed(handle, plaintextBytes);
                 for (const env of envelopes) {
                     // MD-17a: device 0 is the PRIMARY device. It is reachable
                     // only through the bare-id receive loop (which polls
@@ -625,7 +625,7 @@ export const Conversation: React.FC<ConversationProps> = ({
             const plaintextBytes = new TextEncoder().encode(trimmedInput);
             let envelope: Uint8Array;
             try {
-                envelope = encrypt_message(peerSession.session, plaintextBytes);
+                envelope = encrypt_message_sealed(peerSession.session, plaintextBytes);
             } catch (e) {
                 setStatus(`Encrypt failed: ${describeError(e)}`);
                 return;

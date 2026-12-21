@@ -58,7 +58,7 @@ import {
     publish_bundle_bytes,
     bundle_identity_key_bytes,
     establish_session_from_bundle,
-    decrypt_message,
+    decrypt_message_sealed,
     IdentityHandle,
     SessionHandle,
 } from '../../../core/bindings/wasm/pkg/index.js';
@@ -200,7 +200,7 @@ function readRawSessionRecord(
 }
 
 function decryptWith(session: WasmSession, envelope: Uint8Array): string {
-    return new TextDecoder().decode(decrypt_message(session, envelope));
+    return new TextDecoder().decode(decrypt_message_sealed(session, envelope));
 }
 
 /** The non-null identity keys `spy` reported for `peerId`, as plain arrays. */

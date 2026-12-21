@@ -70,6 +70,8 @@ declare module '*/core/bindings/wasm/pkg/index.js' {
   export function bundle_identity_key_bytes(bundleBytes: Uint8Array): Uint8Array;
   export function encrypt_message(session: SessionHandle, plaintext: Uint8Array): Uint8Array;
   export function decrypt_message(session: SessionHandle, envelope: Uint8Array): Uint8Array;
+  export function encrypt_message_sealed(session: SessionHandle, plaintext: Uint8Array): Uint8Array;
+  export function decrypt_message_sealed(session: SessionHandle, sealed: Uint8Array): Uint8Array;
 
   export function group_create(selfIdentity: IdentityHandle): GroupHandle;
   export function group_add_member(group: GroupHandle, publicBytes: Uint8Array): GroupHandle;
@@ -96,6 +98,10 @@ declare module '*/core/bindings/wasm/pkg/index.js' {
   export function fanout_devices(handle: FanoutHandle): Uint32Array;
   export function fanout_remove_device(handle: FanoutHandle, device_id: number): void;
   export function fanout_encrypt(
+    handle: FanoutHandle,
+    plaintext: Uint8Array,
+  ): FanoutEnvelope[];
+  export function fanout_encrypt_sealed(
     handle: FanoutHandle,
     plaintext: Uint8Array,
   ): FanoutEnvelope[];

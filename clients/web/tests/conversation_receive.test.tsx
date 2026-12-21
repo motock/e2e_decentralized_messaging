@@ -32,7 +32,7 @@ import {
     create_receiver_session,
     publish_bundle_bytes,
     establish_session_from_bundle,
-    encrypt_message,
+    encrypt_message_sealed,
     decrypt_message,
     IdentityHandle,
 } from '../../../core/bindings/wasm/pkg/index.js';
@@ -64,7 +64,7 @@ function setupRoundTrip() {
     /** Encrypt a plaintext from Alice to Bob, returning the wire envelope bytes. */
     function encryptToBob(plaintext: string): Uint8Array {
         const ptBytes = new TextEncoder().encode(plaintext);
-        return encrypt_message(aliceSession, ptBytes);
+        return encrypt_message_sealed(aliceSession, ptBytes);
     }
 
     return { bob, bobSession, bobBundle, aliceIdentity, aliceSession, encryptToBob };

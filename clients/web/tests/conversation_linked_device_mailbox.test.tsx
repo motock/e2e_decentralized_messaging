@@ -62,9 +62,12 @@ vi.mock('../../../core/bindings/wasm/pkg/index.js', () => {
         derive_safety_number: () => '00000 00000',
         establish_session_from_bundle: () => ({ _mock: 'sender-session' }),
         encrypt_message: () => new Uint8Array([9]),
+        encrypt_message_sealed: () => new Uint8Array([9]),
         decrypt_message: () => new Uint8Array([1]),
+        decrypt_message_sealed: () => new Uint8Array([1]),
         fanout_establish: () => ({ _mock: 'fanout' }),
         fanout_encrypt: () => [],
+        fanout_encrypt_sealed: () => [],
         fanout_remove_device: () => ({ _mock: 'fanout' }),
     };
 });
