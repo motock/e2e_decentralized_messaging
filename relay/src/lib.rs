@@ -23,12 +23,21 @@ pub mod ratelimit;
 pub mod store;
 pub mod ws;
 
-/// Combined network behaviour for the relay node: Circuit Relay v2 server + ping liveness.
-#[derive(libp2p::swarm::NetworkBehaviour)]
-pub struct RelayBehaviour {
-    pub relay: relay::Behaviour,
-    pub ping: ping::Behaviour,
+// The `NetworkBehaviour` derive in libp2p 0.56 expands to code that rustc 1.100 reports as
+// `unreachable_code`. The lint fires inside the expansion, so an `allow` on the struct does not
+// reach it; the allow has to cover the module the derive expands into.
+#[allow(unreachable_code)]
+mod behaviour {
+    use libp2p::{ping, relay};
+
+    /// Combined network behaviour for the relay node: Circuit Relay v2 server + ping liveness.
+    #[derive(libp2p::swarm::NetworkBehaviour)]
+    pub struct RelayBehaviour {
+        pub relay: relay::Behaviour,
+        pub ping: ping::Behaviour,
+    }
 }
+pub use behaviour::{RelayBehaviour, RelayBehaviourEvent};
 
 /// Builds a [`Swarm`] configured as a Circuit Relay v2 **server**.
 ///
