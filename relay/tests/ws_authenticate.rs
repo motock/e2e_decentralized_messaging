@@ -244,7 +244,17 @@ async fn start_enforced() -> ws::WsListenerHandle {
     ws::start_ws_listener_for_test_with_state(state).await
 }
 
-// ── enforcement off (production default) ──
+async fn start_unenforced() -> ws::WsListenerHandle {
+    let mut state = WsState::new_with(
+        Mailbox::new(DEFAULT_MAX_ENVELOPES_PER_RECIPIENT),
+        60,
+        Duration::from_secs(60),
+    );
+    state.enforce_mailbox_auth = false;
+    ws::start_ws_listener_for_test_with_state(state).await
+}
+
+// ── enforcement off (explicit opt-out) ──
 
 #[tokio::test]
 async fn should_accept_bare_mailbox_authenticated_with_its_own_key() {
@@ -418,6 +428,8 @@ async fn should_accept_linked_device_listed_under_account_primary() {
     let device = identity();
     let account = ws::b64_encode(&key_bytes(&primary));
     let blob = signed_list(&primary, &device);
+    let owned = authenticate(&mut stream, &account, &primary).await;
+    assert_eq!(owned, json!({"ok": true}), "primary must authenticate");
     let published = publish_discovery(&mut stream, &account, &blob).await;
     assert_eq!(published, json!({"ok": true}), "publish must succeed");
 
@@ -434,6 +446,8 @@ async fn should_refuse_linked_device_id_not_present_in_device_list() {
     let device = identity();
     let account = ws::b64_encode(&key_bytes(&primary));
     let blob = signed_list(&primary, &device);
+    let owned = authenticate(&mut stream, &account, &primary).await;
+    assert_eq!(owned, json!({"ok": true}), "primary must authenticate");
     let published = publish_discovery(&mut stream, &account, &blob).await;
     assert_eq!(published, json!({"ok": true}), "publish must succeed");
 
@@ -498,7 +512,7 @@ async fn should_rate_limit_authenticate_per_recipient_id() {
 
 #[tokio::test]
 async fn should_serve_pickup_without_authenticate_when_enforcement_is_off() {
-    let handle = ws::start_ws_listener_for_test(60).await;
+    let handle = start_unenforced().await;
     let mut stream = ws_connect(handle.addr).await;
 
     let resp = pickup_envelope(&mut stream, "unauthenticated-pickup").await;
