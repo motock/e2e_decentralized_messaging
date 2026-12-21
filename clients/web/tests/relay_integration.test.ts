@@ -24,7 +24,24 @@
 
 import { describe, test, expect, beforeAll, afterAll } from 'vitest';
 import { spawn, ChildProcess } from 'child_process';
-import { RelayTransport, RelayError } from '../src/relay_transport';
+import { RelayTransport, RelayError, RelayUnauthorizedError } from '../src/relay_transport';
+import * as wasm from '../../../core/bindings/wasm/pkg/index.js';
+import { ensureWasmInit } from '../src/wasm_init';
+import { recipientIdFromPublicBytes } from '../src/identity';
+import { relayAuthSignerFor } from '../src/relay_auth';
+
+/** The WASM binding that derives a device-link mailbox id (see link_new_device.ts). */
+interface LinkKeyBindings {
+    derive_link_key(publicKey: Uint8Array): string;
+}
+
+const linkWasm = wasm as unknown as LinkKeyBindings;
+
+/** A fresh identity from the real WASM package. Each test gets its own, so mailboxes never collide. */
+async function freshIdentity() {
+    await ensureWasmInit();
+    return wasm.generate_identity();
+}
 
 // Use the real Node.js WebSocket (not the jsdom mock from other test files).
 // Vitest isolates modules per test file, so importing RelayTransport here
@@ -121,9 +138,12 @@ describe.skipIf(!canRun)('relay integration: real WS round-trip', () => {
 
     test('send_envelope round-trips and is retrievable via pickup_envelope', async () => {
         expect(relayUrl).toBeTruthy();
-        const transport = new RelayTransport(relayUrl!);
+        const identity = await freshIdentity();
+        const transport = new RelayTransport(relayUrl!, undefined, {
+            getAuthSigner: () => relayAuthSignerFor(identity),
+        });
 
-        const recipientId = 'integration-test-recipient';
+        const recipientId = recipientIdFromPublicBytes(identity.public_bytes());
         const envelope = new Uint8Array([0xde, 0xad, 0xbe, 0xef, 0x42]);
 
         // send_envelope requests a challenge, solves the 20-bit PoW, and sends.
@@ -136,6 +156,46 @@ describe.skipIf(!canRun)('relay integration: real WS round-trip', () => {
         expect(retrieved).toEqual(envelope);
         transport.close();
     }, 120_000);
+
+    test('authenticate succeeds for the identity\'s own bare mailbox', async () => {
+        expect(relayUrl).toBeTruthy();
+        const identity = await freshIdentity();
+        const transport = new RelayTransport(relayUrl!, undefined, {
+            getAuthSigner: () => relayAuthSignerFor(identity),
+        });
+        const ownId = recipientIdFromPublicBytes(identity.public_bytes());
+
+        await expect(transport.authenticate(ownId)).resolves.toBeUndefined();
+
+        transport.close();
+    }, 30_000);
+
+    test('authenticate is refused for another identity\'s mailbox', async () => {
+        expect(relayUrl).toBeTruthy();
+        const signerIdentity = await freshIdentity();
+        const otherIdentity = await freshIdentity();
+        const transport = new RelayTransport(relayUrl!, undefined, {
+            getAuthSigner: () => relayAuthSignerFor(signerIdentity),
+        });
+        const otherId = recipientIdFromPublicBytes(otherIdentity.public_bytes());
+
+        await expect(transport.authenticate(otherId)).rejects.toBeInstanceOf(RelayUnauthorizedError);
+
+        transport.close();
+    }, 30_000);
+
+    test('authenticate succeeds for the identity\'s link mailbox', async () => {
+        expect(relayUrl).toBeTruthy();
+        const identity = await freshIdentity();
+        const transport = new RelayTransport(relayUrl!, undefined, {
+            getAuthSigner: () => relayAuthSignerFor(identity),
+        });
+        const linkId = linkWasm.derive_link_key(identity.public_bytes());
+
+        await expect(transport.authenticate(linkId)).resolves.toBeUndefined();
+
+        transport.close();
+    }, 30_000);
 
     test('lookup_prekey for a non-existent recipient returns a typed error', async () => {
         expect(relayUrl).toBeTruthy();
