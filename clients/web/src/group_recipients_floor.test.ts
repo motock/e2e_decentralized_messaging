@@ -33,6 +33,7 @@ const mocks = vi.hoisted(() => ({
     group_to_bytes: vi.fn(),
     group_from_bytes: vi.fn(),
     bundle_identity_key_bytes: vi.fn(),
+    seal_for_identity: vi.fn(),
 }));
 
 vi.mock('../../../core/bindings/wasm/pkg/index.js', () => ({
@@ -45,6 +46,7 @@ vi.mock('../../../core/bindings/wasm/pkg/index.js', () => ({
     group_to_bytes: mocks.group_to_bytes,
     group_from_bytes: mocks.group_from_bytes,
     bundle_identity_key_bytes: mocks.bundle_identity_key_bytes,
+    seal_for_identity: mocks.seal_for_identity,
     IdentityHandle: class {
         constructor(public bytes: Uint8Array) {}
         public_bytes() {
@@ -469,6 +471,7 @@ describe('useGroupConversation send path — GF-2 reconciliation', () => {
         for (const fn of Object.values(mocks)) fn.mockReset();
         mocks.group_to_bytes.mockReturnValue(new Uint8Array([0x01]));
         mocks.group_encrypt.mockReturnValue(new Uint8Array([0xaa]));
+        mocks.seal_for_identity.mockImplementation((_key: Uint8Array, inner: Uint8Array) => inner);
         mocks.group_decrypt.mockReturnValue(new Uint8Array());
         mocks.bundle_identity_key_bytes.mockImplementation((b: Uint8Array) => b);
         // The real GroupSession::new starts with an empty roster — it does not

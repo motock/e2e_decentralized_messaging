@@ -66,6 +66,7 @@ import {
     group_encrypt,
     generate_prekey_bundle,
     bundle_identity_key_bytes,
+    seal_for_identity,
 } from '../../../core/bindings/wasm/pkg/index.js';
 
 // ── Helpers ────────────────────────────────────────────────────────────────
@@ -213,17 +214,17 @@ describe('GRP-7 group message attribution', () => {
         const transport = makeTransport();
         await transport.sendEnvelope(
             selfRecipientId,
-            group_encrypt(p1Group, p1, new TextEncoder().encode('hello from p1')),
+            seal_for_identity(selfPublic, group_encrypt(p1Group, p1, new TextEncoder().encode('hello from p1'))),
         );
         await transport.sendEnvelope(
             selfRecipientId,
-            group_encrypt(p2Group, p2, new TextEncoder().encode('hello from p2')),
+            seal_for_identity(selfPublic, group_encrypt(p2Group, p2, new TextEncoder().encode('hello from p2'))),
         );
         // A third message from p1 again — its label must match p1's first
         // message (a label derived from the message's index would not).
         await transport.sendEnvelope(
             selfRecipientId,
-            group_encrypt(p1Group, p1, new TextEncoder().encode('hello again from p1')),
+            seal_for_identity(selfPublic, group_encrypt(p1Group, p1, new TextEncoder().encode('hello again from p1'))),
         );
 
         render(
@@ -341,7 +342,7 @@ describe('GRP-7 boundary cases', () => {
         );
 
         const transport = await renderGroupWithPeers(self, selfRecipientId, [m1Id]);
-        await transport.sendEnvelope(selfRecipientId, outsiderEnvelope);
+        await transport.sendEnvelope(selfRecipientId, seal_for_identity(selfPublic, outsiderEnvelope));
         await tick(5000);
 
         // Fail closed: no plaintext, no message row appended at all, and a

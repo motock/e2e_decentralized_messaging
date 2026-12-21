@@ -104,6 +104,8 @@ import {
     group_to_bytes,
     group_from_bytes,
     bundle_identity_key_bytes,
+    seal_for_identity,
+    open_sealed_for_identity,
     IdentityHandle,
     GroupHandle,
 } from '../../../core/bindings/wasm/pkg/index.js';
@@ -226,6 +228,11 @@ function nonceOf(ciphertext: Uint8Array): Uint8Array {
     return ciphertext.slice(0, 12);
 }
 
+/** True when `needle` appears as a contiguous run of bytes inside `haystack`. */
+function containsSubsequence(haystack: Uint8Array, needle: Uint8Array): boolean {
+    return Buffer.from(haystack).includes(Buffer.from(needle));
+}
+
 /** Lowercase hex, for readable nonce/ciphertext inequality assertions. */
 function hex(bytes: Uint8Array): string {
     return Array.from(bytes)
@@ -326,7 +333,7 @@ describe('GroupConversation real send/receive with persistence', () => {
 
         const transport = makeRelayMockTransport();
         // Simulate the peer sending the ciphertext to self's mailbox.
-        await transport.sendEnvelope(selfRecipientId, ciphertext);
+        await transport.sendEnvelope(selfRecipientId, seal_for_identity(selfPublic, ciphertext));
 
         // ── Render the component with the self identity ─────────────────────
         // The component needs to know its own identity and recipient ID to
@@ -380,7 +387,7 @@ describe('GroupConversation real send/receive with persistence', () => {
         const ciphertext = group_encrypt(peerGroupWithSelf, peerIdentity, new TextEncoder().encode('persist me!'));
 
         const transport = makeRelayMockTransport();
-        await transport.sendEnvelope(selfRecipientId, ciphertext);
+        await transport.sendEnvelope(selfRecipientId, seal_for_identity(selfPublic, ciphertext));
 
         // First "session": render, create group, add peer, receive message.
         const { unmount } = render(
@@ -479,7 +486,7 @@ describe('GroupConversation real send/receive with persistence', () => {
         tampered[flipIndex] ^= 0xff;
 
         const transport = makeRelayMockTransport();
-        await transport.sendEnvelope(selfRecipientId, tampered);
+        await transport.sendEnvelope(selfRecipientId, seal_for_identity(selfPublic, tampered));
 
         render(
             <GroupConversation
@@ -525,7 +532,7 @@ describe('GroupConversation real send/receive with persistence', () => {
         const ciphertext = group_encrypt(peerGroupWithSelf, peerIdentity, new TextEncoder().encode('rapid poll group test'));
 
         const transport = makeRelayMockTransport();
-        await transport.sendEnvelope(selfRecipientId, ciphertext);
+        await transport.sendEnvelope(selfRecipientId, seal_for_identity(selfPublic, ciphertext));
 
         const { unmount } = render(
             <GroupConversation
@@ -604,7 +611,11 @@ describe('GroupConversation real send/receive with persistence', () => {
         // The peer constructs their own group with both members to decrypt.
         const peerGroup = group_create(peerIdentity);
         const peerGroupWithSelf = group_add_member(peerGroup, selfPublic);
-        const decrypted = group_decrypt(peerGroupWithSelf, peerIdentity, sentCiphertext);
+        const decrypted = group_decrypt(
+            peerGroupWithSelf,
+            peerIdentity,
+            open_sealed_for_identity(peerIdentity, sentCiphertext),
+        );
         expect(new TextDecoder().decode(decrypted)).toBe('outgoing group msg');
     });
 
@@ -673,7 +684,7 @@ describe('GroupConversation real send/receive with persistence', () => {
     });
 
     test('a remount restores the group from the persisted blob, so the ratchet continues instead of rewinding', async () => {
-        const { selfIdentity, selfRecipientId, peerRecipientId } = await makePeerFixture();
+        const { selfIdentity, selfRecipientId, peerIdentity, peerRecipientId } = await makePeerFixture();
         const transport = makeRelayMockTransport();
 
         const firstMount = await mountCreateAndAddPeer(
@@ -688,7 +699,7 @@ describe('GroupConversation real send/receive with persistence', () => {
         const call1 = sentCiphertextsTo(transport, peerRecipientId);
         expect(call1.length).toBe(1);
         const c1 = call1[0];
-        const n1 = nonceOf(c1);
+        const n1 = nonceOf(open_sealed_for_identity(peerIdentity, c1));
 
         // The blob persisted after call 1 is the post-send ratchet state.
         const b1 = readPersistedGroupState()!.blob!;
@@ -713,7 +724,7 @@ describe('GroupConversation real send/receive with persistence', () => {
         const call2 = sentCiphertextsTo(transport, peerRecipientId);
         expect(call2.length).toBe(2);
         const c2 = call2[1];
-        const n2 = nonceOf(c2);
+        const n2 = nonceOf(open_sealed_for_identity(peerIdentity, c2));
 
         // The restored session advanced its ratchet: a rewound session would
         // have reused N1, and a freshly rebuilt one would have produced an
@@ -756,7 +767,7 @@ describe('GroupConversation real send/receive with persistence', () => {
         const call3 = sentCiphertextsTo(transport, peerRecipientId);
         expect(call3.length).toBe(3);
         const c3 = call3[2];
-        const n3 = nonceOf(c3);
+        const n3 = nonceOf(open_sealed_for_identity(peerIdentity, c3));
 
         // N3 advanced past N2 (changed, and matches the deterministic
         // continuation of b2) and C3 differs from C2.
@@ -771,7 +782,7 @@ describe('GroupConversation real send/receive with persistence', () => {
     });
 
     test('an empty, truncated, or corrupt persisted blob fails closed, while a legacy no-blob record still restores', async () => {
-        const { selfIdentity, selfRecipientId, peerPublic, peerRecipientId } = await makePeerFixture();
+        const { selfIdentity, selfRecipientId, peerIdentity, peerPublic, peerRecipientId } = await makePeerFixture();
         const transport = makeRelayMockTransport();
 
         // Build a real, valid persisted record to derive the corrupt variants
@@ -880,7 +891,7 @@ describe('GroupConversation real send/receive with persistence', () => {
 
         const recovered = sentCiphertextsTo(transport, peerRecipientId);
         expect(recovered.length).toBe(sendsBeforeRecovery + 1);
-        const recoveredNonce = nonceOf(recovered[recovered.length - 1]);
+        const recoveredNonce = nonceOf(open_sealed_for_identity(peerIdentity, recovered[recovered.length - 1]));
 
         // The send used the restored (advanced) chain position, not the initial
         // one, and matches the deterministic continuation of the seeded blob.
@@ -908,5 +919,71 @@ describe('GroupConversation real send/receive with persistence', () => {
         } finally {
             putSpy.mockRestore();
         }
+    });
+
+    // ── HARD-5: group ciphertexts are sealed to each recipient device ───
+
+    test('the bytes sent to a group peer do not contain the peer identity key', async () => {
+        const { selfIdentity, selfRecipientId, peerPublic, peerRecipientId } = await makePeerFixture();
+        const transport = makeRelayMockTransport();
+        await mountCreateAndAddPeer(transport, selfIdentity, selfRecipientId, peerRecipientId);
+
+        await sendGroupMessage('roster must stay hidden');
+
+        const [sent] = sentCiphertextsTo(transport, peerRecipientId);
+        expect(containsSubsequence(sent, peerPublic)).toBe(false);
+    });
+
+    test('group_decrypt on the raw sent bytes throws, because the sealed layer is still on', async () => {
+        const { selfIdentity, selfRecipientId, peerIdentity, peerRecipientId } = await makePeerFixture();
+        const transport = makeRelayMockTransport();
+        await mountCreateAndAddPeer(transport, selfIdentity, selfRecipientId, peerRecipientId);
+        await sendGroupMessage('sealed on the wire');
+
+        const [sent] = sentCiphertextsTo(transport, peerRecipientId);
+        const peerGroupWithSelf = group_add_member(group_create(peerIdentity), selfIdentity.public_bytes());
+
+        expect(() => group_decrypt(peerGroupWithSelf, peerIdentity, sent)).toThrow();
+    });
+
+    test('an unsealed group envelope is discarded: no message renders and a warning is shown', async () => {
+        const selfIdentity = generate_identity();
+        const selfPublic = selfIdentity.public_bytes();
+        const selfRecipientId = recipientIdFromPublicBytes(selfPublic);
+        const { peerIdentity, peerRecipientId } = await makePeerFixture();
+        const peerGroupWithSelf = group_add_member(group_create(peerIdentity), selfPublic);
+        const ciphertext = group_encrypt(peerGroupWithSelf, peerIdentity, new TextEncoder().encode('unsealed group text'));
+
+        const transport = makeRelayMockTransport();
+        await transport.sendEnvelope(selfRecipientId, ciphertext);
+        await mountCreateAndAddPeer(transport, selfIdentity, selfRecipientId, peerRecipientId);
+        await act(async () => {
+            await vi.advanceTimersByTimeAsync(5000);
+        });
+
+        expect(screen.queryByText('unsealed group text')).not.toBeInTheDocument();
+        expect(screen.getByRole('alert')).toBeInTheDocument();
+    });
+
+    test('a group ciphertext sealed to a different identity is discarded: no message renders and a warning is shown', async () => {
+        const selfIdentity = generate_identity();
+        const selfPublic = selfIdentity.public_bytes();
+        const selfRecipientId = recipientIdFromPublicBytes(selfPublic);
+        const { peerIdentity, peerRecipientId } = await makePeerFixture();
+        const peerGroupWithSelf = group_add_member(group_create(peerIdentity), selfPublic);
+        const ciphertext = group_encrypt(peerGroupWithSelf, peerIdentity, new TextEncoder().encode('misrouted group text'));
+
+        const transport = makeRelayMockTransport();
+        await transport.sendEnvelope(
+            selfRecipientId,
+            seal_for_identity(generate_identity().public_bytes(), ciphertext),
+        );
+        await mountCreateAndAddPeer(transport, selfIdentity, selfRecipientId, peerRecipientId);
+        await act(async () => {
+            await vi.advanceTimersByTimeAsync(5000);
+        });
+
+        expect(screen.queryByText('misrouted group text')).not.toBeInTheDocument();
+        expect(screen.getByRole('alert')).toBeInTheDocument();
     });
 });
