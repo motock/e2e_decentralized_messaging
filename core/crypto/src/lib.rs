@@ -21,7 +21,9 @@ pub mod ratchet_session;
 pub mod sealed_envelope;
 pub mod session;
 
-pub use ratchet_session::{DoubleRatchetSession, IdentityKeyPairExt, SessionError};
+pub use ratchet_session::{
+    DoubleRatchetSession, IdentityKeyPairExt, SealedSessionError, SessionError,
+};
 
 /// Fingerprint version and iteration count Signal clients use for safety-number display
 /// (matches `libsignal`'s own published test vectors for version 1).
