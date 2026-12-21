@@ -46,6 +46,10 @@ use crate::double_ratchet::{self, DoubleRatchetError, MessageType, SerializedCip
 use crate::prekey::{generate_one_time_pre_keys, generate_signed_pre_key, verify_signed_pre_key};
 use crate::session::{build_prekey_bundle, establish_outbound_session, generate_kyber_prekey};
 
+#[path = "sealed_session.rs"]
+mod sealed;
+pub use sealed::SealedSessionError;
+
 /// Registration id both parties use in this facade. Addressing is derived from the identity
 /// key (see [`identity_hash`]), not the registration id, so a shared constant keeps the bundle
 /// well-formed without coupling two parties' ids.
