@@ -13,8 +13,9 @@
 use wasm_bindgen::prelude::*;
 
 use crypto::ratchet_session::SealedSessionError;
+use crypto::sealed_envelope::{open_envelope, seal_envelope_for_key_bytes};
 
-use crate::{block_on, FanoutEnvelope, FanoutHandle, SessionHandle, WasmError};
+use crate::{block_on, FanoutEnvelope, FanoutHandle, IdentityHandle, SessionHandle, WasmError};
 
 /// The `WasmError::kind` for failures of the sealed layer itself.
 const KIND: &str = "Sealed";
@@ -89,6 +90,39 @@ pub fn fanout_encrypt_sealed(
             envelope: ciphertext.envelope,
         })
         .collect())
+}
+
+/// Seal `inner` to the device whose serialized public identity key is `recipient_identity_key`
+/// (33 bytes, as returned by `IdentityHandle::public_bytes`). No session is involved: this is the
+/// sealed layer on its own, used to hide a group message's cleartext roster from the relay. The
+/// output carries no sender field.
+///
+/// # Errors
+///
+/// Returns `WasmError` with `kind = "Sealed"` and message `Seal` if the key does not parse or the
+/// sealed layer cannot be built. Never panics.
+#[wasm_bindgen]
+pub fn seal_for_identity(
+    recipient_identity_key: &[u8],
+    inner: &[u8],
+) -> Result<Vec<u8>, WasmError> {
+    seal_envelope_for_key_bytes(recipient_identity_key, inner)
+        .map_err(|_| WasmError::new(KIND, "Seal"))
+}
+
+/// Open an envelope produced by [`seal_for_identity`] for `identity`, returning the inner bytes.
+/// Fails closed: nothing is returned on any error.
+///
+/// # Errors
+///
+/// Returns `WasmError` with `kind = "Sealed"` and message `Seal` if the input was not sealed to
+/// this identity, is truncated, or fails authentication (including tampering). Never panics.
+#[wasm_bindgen]
+pub fn open_sealed_for_identity(
+    identity: &IdentityHandle,
+    sealed: &[u8],
+) -> Result<Vec<u8>, WasmError> {
+    open_envelope(identity.inner.as_libsignal(), sealed).map_err(|_| WasmError::new(KIND, "Seal"))
 }
 
 fn sealed_error(err: SealedSessionError) -> WasmError {

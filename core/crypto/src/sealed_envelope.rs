@@ -75,6 +75,19 @@ impl fmt::Display for SealedEnvelopeError {
 
 impl std::error::Error for SealedEnvelopeError {}
 
+/// Seal `inner` to a recipient given as serialized public identity key bytes (33 bytes: the key
+/// type tag followed by the key). For callers that hold a peer's key as bytes and no session.
+///
+/// Returns [`SealedEnvelopeError::Malformed`] if the bytes are not a valid identity key.
+pub fn seal_envelope_for_key_bytes(
+    recipient_key: &[u8],
+    inner: &[u8],
+) -> Result<Vec<u8>, SealedEnvelopeError> {
+    let recipient =
+        IdentityKey::decode(recipient_key).map_err(|_| SealedEnvelopeError::Malformed)?;
+    seal_envelope(&recipient, inner)
+}
+
 /// Seal `inner` so that only the holder of the private key matching `recipient` can open it.
 ///
 /// Each call uses a fresh ephemeral key and nonce, so sealing the same input twice yields

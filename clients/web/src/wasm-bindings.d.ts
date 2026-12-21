@@ -72,6 +72,8 @@ declare module '*/core/bindings/wasm/pkg/index.js' {
   export function decrypt_message(session: SessionHandle, envelope: Uint8Array): Uint8Array;
   export function encrypt_message_sealed(session: SessionHandle, plaintext: Uint8Array): Uint8Array;
   export function decrypt_message_sealed(session: SessionHandle, sealed: Uint8Array): Uint8Array;
+  export function seal_for_identity(recipientIdentityKey: Uint8Array, inner: Uint8Array): Uint8Array;
+  export function open_sealed_for_identity(identity: IdentityHandle, sealed: Uint8Array): Uint8Array;
 
   export function group_create(selfIdentity: IdentityHandle): GroupHandle;
   export function group_add_member(group: GroupHandle, publicBytes: Uint8Array): GroupHandle;
