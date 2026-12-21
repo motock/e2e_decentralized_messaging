@@ -238,3 +238,91 @@ describe('App gives the group view a login-free send transport', () => {
         expect(frame.kind).toBe('group');
     });
 });
+
+describe('App uses every relay in the configured list', () => {
+    const RELAYS = ['ws://one.example:8000', 'ws://two.example:8000'];
+
+    // `afterEach` is a vitest global here (`globals: true` in vitest.config.ts).
+    afterEach(() => {
+        localStorage.removeItem('relayWsUrls');
+        localStorage.removeItem('relayWsUrl');
+    });
+
+    /** Render the app and wait until the rail (and so the relay panel) is up. */
+    async function renderApp() {
+        render(<App />);
+        await waitFor(() => {
+            expect(screen.getByRole('button', { name: 'Group' })).toBeInTheDocument();
+        });
+    }
+
+    /** Type `value` into the relay field and press Apply. */
+    function applyRelayInput(value: string) {
+        fireEvent.change(screen.getByLabelText('Relay URL'), { target: { value } });
+        fireEvent.click(screen.getByRole('button', { name: 'Apply' }));
+    }
+
+    test('the app dials every relay in a stored list', async () => {
+        localStorage.setItem('relayWsUrls', JSON.stringify(RELAYS));
+
+        await renderApp();
+
+        await waitFor(() => {
+            expect(WiringTestWebSocket.instances.map((socket) => socket.url)).toContain('ws://two.example:8000');
+        });
+    });
+
+    test('the relay field shows a stored list', async () => {
+        localStorage.setItem('relayWsUrls', JSON.stringify(RELAYS));
+
+        await renderApp();
+
+        expect(screen.getByLabelText('Relay URL')).toHaveValue('ws://one.example:8000, ws://two.example:8000');
+    });
+
+    test('applying a list in the relay panel stores it', async () => {
+        await renderApp();
+
+        applyRelayInput('ws://one.example:8000,ws://two.example:8000');
+
+        expect(JSON.parse(localStorage.getItem('relayWsUrls') ?? 'null')).toEqual(RELAYS);
+    });
+
+    test('applying a list makes the app dial the second relay', async () => {
+        await renderApp();
+
+        applyRelayInput('ws://one.example:8000,ws://two.example:8000');
+
+        await waitFor(() => {
+            expect(WiringTestWebSocket.instances.map((socket) => socket.url)).toContain('ws://two.example:8000');
+        });
+    });
+
+    test('applying a single address clears a stored list', async () => {
+        localStorage.setItem('relayWsUrls', JSON.stringify(RELAYS));
+        await renderApp();
+
+        applyRelayInput('ws://solo.example:8000');
+
+        expect(localStorage.getItem('relayWsUrls')).toBeNull();
+    });
+
+    test('applying a single address stores it as the single relay', async () => {
+        await renderApp();
+
+        applyRelayInput('ws://solo.example:8000');
+
+        expect(localStorage.getItem('relayWsUrl')).toBe('ws://solo.example:8000');
+    });
+
+    test('with no stored list the app dials only the single configured relay', async () => {
+        localStorage.setItem('relayWsUrl', 'ws://solo.example:8000');
+
+        await renderApp();
+        await waitFor(() => expect(WiringTestWebSocket.instances.length).toBeGreaterThan(0));
+
+        expect(new Set(WiringTestWebSocket.instances.map((socket) => socket.url))).toEqual(
+            new Set(['ws://solo.example:8000']),
+        );
+    });
+});
