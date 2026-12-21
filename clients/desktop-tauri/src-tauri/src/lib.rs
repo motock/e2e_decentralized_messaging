@@ -7,6 +7,7 @@
 pub mod backup;
 mod commands;
 pub mod conversation;
+pub mod direct_message;
 mod error;
 mod identity_store;
 pub mod own_mailbox;

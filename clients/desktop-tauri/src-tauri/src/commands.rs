@@ -281,10 +281,8 @@ async fn send_message_inner(
         let store = open_store(&dir, &key)?;
         let identity = load_identity_keypair(&dir)?;
         if let Some(mut session) = load_session(&store, &identity, &peer).await? {
-            let envelope = session
-                .encrypt(body.as_bytes())
-                .await
-                .map_err(|err| CommandError::Session(err.to_string()))?;
+            let envelope =
+                crate::direct_message::seal_outgoing(&mut session, body.as_bytes()).await?;
             save_session(&store, &peer, &session).await?;
 
             let mut client = RelayClient::connect_config(&config).await?;
@@ -341,13 +339,15 @@ async fn receive_and_decrypt_inner(
             Ok(envelope) => {
                 let ts = now_ts();
                 match session.as_mut() {
-                    Some(active) => match active.decrypt(&envelope.bytes).await {
-                        Ok(plaintext) => {
-                            conversation.record_received(&peer, &plaintext, ts)?;
-                            save_session(&store, &peer, active).await?;
+                    Some(active) => {
+                        match crate::direct_message::open_incoming(active, &envelope.bytes).await {
+                            Ok(plaintext) => {
+                                conversation.record_received(&peer, &plaintext, ts)?;
+                                save_session(&store, &peer, active).await?;
+                            }
+                            Err(_) => conversation.record_decrypt_failure(&peer, ts)?,
                         }
-                        Err(_) => conversation.record_decrypt_failure(&peer, ts)?,
-                    },
+                    }
                     // No session yet: the envelope is unreadable, which the user must see.
                     None => conversation.record_decrypt_failure(&peer, ts)?,
                 }
