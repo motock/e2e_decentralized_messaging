@@ -56,9 +56,22 @@ serves it. As with the dev server, `--host 0.0.0.0` exposes it on the LAN.
 
 ### Open the client on each machine
 
-On **each** of the two machines, open a browser to the URL Vite printed
-(e.g. `http://192.168.1.50:5173`). The app loads, generates a fresh identity
-on first visit, and publishes a prekey bundle to the relay (see step 2).
+Serve the client **on each machine** and open it there as
+`http://localhost:<port>`. Do not open it from another machine's LAN address
+(e.g. `http://192.168.1.50:5173`): browsers expose the crypto API the client's
+storage needs only to pages loaded from `localhost` or over HTTPS, so a page
+loaded from a LAN address over plain HTTP fails at start-up and never shows an
+identity.
+
+A machine without Rust and Node can serve the prebuilt bundle instead. Download
+the `web-client-dist` artifact from a CI run of `main`, unzip it, and run:
+
+```sh
+python3 -m http.server -d web-client-dist 5173
+```
+
+The app loads, generates a fresh identity on first visit, and publishes a
+prekey bundle to the relay (see step 2).
 
 > **Browser key storage:** each browser profile generates its own identity
 > and stores it in IndexedDB. Two incognito windows on the same machine are
@@ -151,7 +164,9 @@ localStorage.setItem('relayWsUrl', 'ws://<relay-LAN-IP>:8000');
 ```
 
 Then reload the page. The app will connect to your relay on the next
-operation.
+operation. You can also type the address into the **Relay URL** field in the
+left rail and click **Apply**; reload the page afterwards so an open
+conversation picks up the new relay.
 
 ### LAN IP vs public hostname
 
@@ -168,9 +183,10 @@ mixed-content policies.
 
 **What works today (verified):**
 
-- The web client served over **HTTP** from a LAN IP, connecting to the relay
-  over **`ws://`** on the same LAN. This is the configuration this guide
-  describes.
+- The web client opened as `http://localhost:<port>` on each machine,
+  connecting to the relay over **`ws://`** at the relay's LAN IP. This is the
+  configuration this guide describes. CI checks the localhost case in a real
+  browser (`clients/web/scripts/browser_smoke.mjs`).
 
 **What does NOT work without additional setup:**
 
@@ -352,9 +368,9 @@ Steps:
 
 | Step | Action |
 |------|--------|
-| 1 | `cd clients/web && npm install && npm run dev -- --host 0.0.0.0` |
+| 1 | On each machine: `cd clients/web && npm install && npm run dev` (or serve the prebuilt `web-client-dist`), then open `http://localhost:<port>` |
 | 2 | `cargo run -p relay -- --listen /ip4/0.0.0.0/tcp/4001 --ws-listen 0.0.0.0:8000` |
-| 3 | On each machine: open the client URL, set `localStorage.setItem('relayWsUrl', 'ws://<relay-ip>:8000')` if not on localhost, reload |
+| 3 | On each machine: set `localStorage.setItem('relayWsUrl', 'ws://<relay-ip>:8000')` if the relay is on another machine, reload |
 | 4 | Copy your recipient ID from the left rail; share it with the other person |
 | 5 | Paste their recipient ID into the Direct view, type a message, click Send |
 | 6 | Read the safety number out of band; if both sides match, click "Mark as Verified" |

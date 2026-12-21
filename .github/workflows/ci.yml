@@ -188,6 +188,14 @@ jobs:
       # baked in: VITE_RELAY_WS_URL is left unset so consumers point the
       # artifact at any relay via localStorage["relayWsUrl"] at runtime.
       - run: npm run build
+      # The unit tests run in Node, where the page's Content-Security-Policy does
+      # not apply and Node globals exist. This loads the built bundle in headless
+      # Chrome and has two profiles exchange a message through a real relay.
+      - name: Build the relay for the browser smoke test
+        working-directory: ${{ github.workspace }}
+        run: cargo build -p relay --locked
+      - name: Browser smoke test
+        run: node scripts/browser_smoke.mjs
       - name: Upload web client dist
         uses: actions/upload-artifact@v4
         with:
