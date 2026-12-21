@@ -58,7 +58,7 @@ decentralized transport we control**, rather than adopting a federated protocol'
 ### Layer responsibilities
 - **Crypto** — `libsignal` used as-is. X3DH (or **PQXDH**, post-quantum, if available in the pinned
   version) for async session setup; Double Ratchet for 1:1 forward secrecy; Sender Keys for groups;
-  a **sealed 1:1 envelope** so relays can't see who sent a 1:1 message (group and device-linking messages are not sealed; the residual exposure is in `docs/threat-model.md` §4.5). We do **not** roll our own crypto.
+  a **sealed 1:1 envelope** so relays can't see who sent a 1:1 message (group and device-linking messages are not sealed; the residual exposure is in `docs/threat-model.md` §4.5). Session setup, the Double Ratchet and Sender Keys come from `libsignal`, not from this project. The sealed 1:1 envelope layer is a project-specific composition of standard primitives (X25519, HKDF-SHA256, ChaCha20-Poly1305) from maintained crates, specified in `spec/v0.md` section 5. That layer has had no external audit yet and is in scope for the Phase 9 audit.
 - **Protocol** — session lifecycle, prekey management, message envelopes. Wire format is **Protocol
   Buffers** with an explicit, versioned, published spec so third-party clients can interoperate.
 - **Storage** — encrypted local store via SQLCipher (`rusqlite`). Holds identity/session/prekey state
