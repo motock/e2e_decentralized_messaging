@@ -77,9 +77,9 @@
 //!   relay stores and echoes verbatim), not a view into the payload: the ciphertext
 //!   bytes are passed through untouched, byte for byte.
 //! - **Data minimization**: no envelope or bundle contents are logged.
-//! - **Owner-only ops**: when `enforce_mailbox_auth` is set, `pickup_envelope`,
-//!   `publish_prekey` and `publish_discovery` require a per-connection `authenticate`
-//!   for the exact recipient id; otherwise they are refused as `Unauthorized`.
+//! - **Owner-only ops**: `pickup_envelope`, `publish_prekey` and `publish_discovery` are
+//!   refused with `Unauthorized` on any connection that has not authenticated for the
+//!   exact recipient id. Enforcement is on by default and has no off switch outside tests.
 //! - **Audit logging**: PoW failures and rate-limit violations are logged at WARN level
 //!   with the operation and a truncated recipient_id (first 8 chars), never the payload.
 
@@ -137,7 +137,7 @@ const MAX_PICKUP_SCAN: usize = 1024;
 /// that has not authenticated for that mailbox. Copied into
 /// [`WsState::enforce_mailbox_auth`] by every constructor; no CLI flag or env
 /// var changes it.
-const ENFORCE_MAILBOX_AUTH_BY_DEFAULT: bool = false;
+const ENFORCE_MAILBOX_AUTH_BY_DEFAULT: bool = true;
 
 /// Shared state for the WS listener: the store, rate limiter, and active PoW challenges.
 ///
@@ -1692,6 +1692,8 @@ mod hex {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use protocol::relay_auth::sign_relay_auth;
+    use rand::TryRngCore;
 
     /// MD-7: the discovery helpers round-trip an opaque blob through a live
     /// in-process relay, and a failed oversize publish must not corrupt the
@@ -1703,17 +1705,26 @@ mod tests {
             .await
             .expect("connect to the in-process relay");
 
+        // publish_discovery is owner-only: authenticate for the key-derived bare id first.
+        let owner =
+            libsignal_protocol::IdentityKeyPair::generate(&mut rand::rngs::OsRng.unwrap_err());
+        let peer = b64_encode(&owner.identity_key().serialize());
+        client
+            .authenticate(&peer, &owner)
+            .await
+            .expect("authenticate must succeed for the owner's own mailbox");
+
         // Deterministic 1024-byte blob: 1024 bytes -> 1368 base64 chars.
         let blob: Vec<u8> = (0..1024).map(|i| (i % 256) as u8).collect();
         assert_eq!(blob.len(), 1024);
 
         client
-            .publish_discovery("peer-1", &blob)
+            .publish_discovery(&peer, &blob)
             .await
             .expect("publish_discovery must succeed for a 1024-byte blob");
 
         let first = client
-            .lookup_discovery("peer-1")
+            .lookup_discovery(&peer)
             .await
             .expect("first lookup_discovery must succeed");
         assert_eq!(
@@ -1722,7 +1733,7 @@ mod tests {
         );
 
         let second = client
-            .lookup_discovery("peer-1")
+            .lookup_discovery(&peer)
             .await
             .expect("second lookup_discovery must succeed");
         assert_eq!(
@@ -1739,7 +1750,7 @@ mod tests {
 
         // Oversize publish (65537 > 65536 cap) must fail, without assuming a variant.
         let oversize = vec![0xA5u8; 65_537];
-        let oversize_result = client.publish_discovery("peer-1", &oversize).await;
+        let oversize_result = client.publish_discovery(&peer, &oversize).await;
         assert!(
             oversize_result.is_err(),
             "a 65537-byte publish must be rejected, got: {oversize_result:?}"
@@ -1748,7 +1759,7 @@ mod tests {
         // The failed publish must not have corrupted the stored blob or the
         // client's session state: the next lookup still returns the original bytes.
         let after_failure = client
-            .lookup_discovery("peer-1")
+            .lookup_discovery(&peer)
             .await
             .expect("lookup after a failed oversize publish must still succeed");
         assert_eq!(
@@ -2016,7 +2027,52 @@ mod tests {
             ..WsState::new(60)
         });
 
-        let recipient_id = "recipient-under-test";
+        // Pickup is owner-only: authenticate this connection for the key-derived mailbox
+        // through the real handler before driving the pickup.
+        let owner =
+            libsignal_protocol::IdentityKeyPair::generate(&mut rand::rngs::OsRng.unwrap_err());
+        let recipient_id = b64_encode(&owner.identity_key().serialize());
+        let mut auth = ConnectionAuth::new();
+        let challenge_id = match handle_request_on_connection(
+            WsRequest::Challenge {
+                recipient_id: recipient_id.clone(),
+            },
+            &state,
+            &mut auth,
+        )
+        .await
+        {
+            WsResponse::Ok {
+                challenge_id: Some(id),
+                ..
+            } => id,
+            other => panic!("challenge must succeed, got: {other:?}"),
+        };
+        // Sign the nonce the relay stored for this challenge, the same bytes it verifies against.
+        let nonce = *state
+            .challenges
+            .lock()
+            .await
+            .get(&challenge_id)
+            .expect("the challenge just issued must be stored")
+            .nonce();
+        let signature = sign_relay_auth(&owner, &recipient_id, &nonce).expect("sign must succeed");
+        let authenticated = handle_request_on_connection(
+            WsRequest::Authenticate {
+                recipient_id: recipient_id.clone(),
+                challenge_id,
+                owner_key: b64_encode(&owner.identity_key().serialize()),
+                signature: b64_encode(&signature),
+            },
+            &state,
+            &mut auth,
+        )
+        .await;
+        assert!(
+            matches!(authenticated, WsResponse::Ok { .. }),
+            "authenticate must succeed, got: {authenticated:?}"
+        );
+
         let sink = CapturedLog::default();
         let subscriber = tracing_subscriber::fmt()
             .with_writer({
@@ -2028,14 +2084,15 @@ mod tests {
             .finish();
         let _guard = tracing::subscriber::set_default(subscriber);
 
-        let resp = handle_request(
+        let resp = handle_request_on_connection(
             WsRequest::PickupEnvelope {
-                recipient_id: recipient_id.to_string(),
+                recipient_id: recipient_id.clone(),
                 // No kind filter: this test exercises the store-error arm, not
                 // kind routing.
                 kind: None,
             },
             &state,
+            &mut auth,
         )
         .await;
 
@@ -2064,7 +2121,7 @@ mod tests {
             "the raw store error must still be logged server-side, got: {logged:?}"
         );
         assert!(
-            !logged.contains(recipient_id),
+            !logged.contains(&recipient_id),
             "the full recipient_id must never be logged, got: {logged:?}"
         );
     }
