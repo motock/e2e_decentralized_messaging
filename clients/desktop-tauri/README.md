@@ -48,9 +48,11 @@ The desktop client reads the relay URL from the following sources (in order of p
 See `src-tauri/src/relay_config.rs` for the exact parsing logic.
 
 The winning source may hold several relay addresses separated by commas (at
-most 8). Every entry must be valid, or the whole list is rejected. In this
-version only the first address is used until multi-relay sending and receiving
-lands.
+most 8). Every entry must be valid, or the whole list is rejected. When several
+relays are configured, a message is sent to the first relay that accepts it and
+mail is picked up from every relay that can be reached; relays do not forward to
+each other, so two people can exchange messages only if their relay lists share
+at least one relay.
 
 Plain `ws://` relays are only accepted on loopback hosts (`localhost`,
 `127.0.0.0/8`, `[::1]`). To point the client at a plain `ws://` relay on a

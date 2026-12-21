@@ -34,7 +34,7 @@ use crate::identity_store::{
     identity_error_message, load_or_create_identity_at, load_or_create_store_key_at,
     next_correlation_id,
 };
-use crate::relay_client::{EnvelopeKind, RelayClient, RelayError};
+use crate::relay_client::{EnvelopeKind, RelayError};
 use crate::ui::{render_conversation, Direction};
 use crate::verify::{VerificationState, VerificationStore};
 use core_crypto::ratchet_session::DoubleRatchetSession;
@@ -277,7 +277,8 @@ async fn send_message_inner(
     conversation.record_sent(&peer, body.as_bytes(), now_ts())?;
 
     let mut delivered = false;
-    if let Some(config) = relay_config(&app) {
+    let relays = relay_configs(&app);
+    if !relays.is_empty() {
         let store = open_store(&dir, &key)?;
         let identity = load_identity_keypair(&dir)?;
         if let Some(mut session) = load_session(&store, &identity, &peer).await? {
@@ -285,10 +286,13 @@ async fn send_message_inner(
                 crate::direct_message::seal_outgoing(&mut session, body.as_bytes()).await?;
             save_session(&store, &peer, &session).await?;
 
-            let mut client = RelayClient::connect_config(&config).await?;
-            client
-                .send_envelope(&peer, &envelope, Some(EnvelopeKind::Direct))
-                .await?;
+            crate::relay_pool::send_with_failover(
+                &relays,
+                &peer,
+                &envelope,
+                Some(EnvelopeKind::Direct),
+            )
+            .await?;
             delivered = true;
         }
     }
@@ -320,40 +324,46 @@ async fn receive_and_decrypt_inner(
     let key = load_or_create_store_key_at(&dir)?;
     let conversation = ConversationStore::open(&dir, &key)?;
 
-    let Some(config) = relay_config(&app) else {
+    let relays = relay_configs(&app);
+    if relays.is_empty() {
         return view(&conversation, &peer, false);
-    };
+    }
 
     let store = open_store(&dir, &key)?;
     let identity = load_identity_keypair(&dir)?;
     let mut session = load_session(&store, &identity, &peer).await?;
-    let mut client = RelayClient::connect_config(&config).await?;
-    let own_mailbox =
-        crate::own_mailbox::authenticate_own_mailbox(&mut client, identity.as_libsignal()).await?;
+    // Mail may have been left on any configured relay, so every reachable one is drained.
+    let mailboxes =
+        crate::relay_pool::connect_own_mailboxes(&relays, identity.as_libsignal()).await?;
 
-    loop {
-        match client
-            .pickup_envelope(&own_mailbox, Some(EnvelopeKind::Direct))
-            .await
-        {
-            Ok(envelope) => {
-                let ts = now_ts();
-                match session.as_mut() {
-                    Some(active) => {
-                        match crate::direct_message::open_incoming(active, &envelope.bytes).await {
-                            Ok(plaintext) => {
-                                conversation.record_received(&peer, &plaintext, ts)?;
-                                save_session(&store, &peer, active).await?;
+    for mut mailbox in mailboxes {
+        loop {
+            match mailbox
+                .client
+                .pickup_envelope(&mailbox.mailbox_id, Some(EnvelopeKind::Direct))
+                .await
+            {
+                Ok(envelope) => {
+                    let ts = now_ts();
+                    match session.as_mut() {
+                        Some(active) => {
+                            match crate::direct_message::open_incoming(active, &envelope.bytes)
+                                .await
+                            {
+                                Ok(plaintext) => {
+                                    conversation.record_received(&peer, &plaintext, ts)?;
+                                    save_session(&store, &peer, active).await?;
+                                }
+                                Err(_) => conversation.record_decrypt_failure(&peer, ts)?,
                             }
-                            Err(_) => conversation.record_decrypt_failure(&peer, ts)?,
                         }
+                        // No session yet: the envelope is unreadable, which the user must see.
+                        None => conversation.record_decrypt_failure(&peer, ts)?,
                     }
-                    // No session yet: the envelope is unreadable, which the user must see.
-                    None => conversation.record_decrypt_failure(&peer, ts)?,
                 }
+                Err(RelayError::NotFound) => break,
+                Err(err) => return Err(err.into()),
             }
-            Err(RelayError::NotFound) => break,
-            Err(err) => return Err(err.into()),
         }
     }
 
@@ -438,13 +448,14 @@ fn load_identity_keypair(
     })
 }
 
-/// The relay address resolved once at startup (DT-3), or `None` when the user
+/// The relay addresses resolved once at startup (DT-3), empty when the user
 /// configured none. Read from managed state rather than the environment so the
 /// documented CLI > env > config-file precedence and the `ws://` policy apply
 /// to every command identically.
-fn relay_config(app: &tauri::AppHandle) -> Option<crate::relay_config::RelayConfig> {
+fn relay_configs(app: &tauri::AppHandle) -> Vec<crate::relay_config::RelayConfig> {
     app.try_state::<crate::relay_config::RelayConfigState>()
-        .and_then(|state| state.config().cloned())
+        .map(|state| state.configs().to_vec())
+        .unwrap_or_default()
 }
 
 fn now_ts() -> i64 {
