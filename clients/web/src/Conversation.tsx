@@ -18,7 +18,7 @@ import {
     senderRecordId,
     RECEIVER_RECORD_ID,
 } from './session_persistence';
-import { getRelayWsUrl, RelayTransport } from './relay_transport';
+import { connectRelays, getRelayWsUrls } from './multi_relay_transport';
 import { relayAuthSignerFor } from './relay_auth';
 import type { PersistedIdentity } from './identity';
 import './Conversation.css';
@@ -224,7 +224,7 @@ export const Conversation: React.FC<ConversationProps> = ({
     identityForAuthRef.current = identity;
     const transportRef = useRef<ConversationTransport>(
         transport ??
-            new RelayTransport(getRelayWsUrl(), 'direct', {
+            connectRelays(getRelayWsUrls(), 'direct', {
                 getAuthSigner: () =>
                     identityForAuthRef.current
                         ? relayAuthSignerFor(identityForAuthRef.current.handle)
@@ -236,7 +236,7 @@ export const Conversation: React.FC<ConversationProps> = ({
     // that proved ownership of a mailbox on the pickup socket. An injected
     // transport is used for both roles.
     const sendTransportRef = useRef<Pick<ConversationTransport, 'lookupPrekey' | 'sendEnvelope'>>(
-        transport ?? new RelayTransport(getRelayWsUrl(), 'direct'),
+        transport ?? connectRelays(getRelayWsUrls(), 'direct'),
     );
     // Receiver-side session for decrypting inbound envelopes. Injected by the
     // caller (App.tsx) via the `receiverSession` prop — this is the SAME session

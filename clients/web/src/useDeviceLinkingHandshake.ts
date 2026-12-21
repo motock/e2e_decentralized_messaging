@@ -42,7 +42,7 @@ import {
 } from './link_primary';
 import { beginLinkRequest, awaitLinkResponse, verifyLinkResponse } from './link_new_device';
 import { revokeDevice } from './revocation';
-import type { RelayTransport } from './relay_transport';
+import type { RelayOps } from './multi_relay_transport';
 import type { StorageGate } from './storage';
 import type { IdentityHandle } from '../../../core/bindings/wasm/pkg/index.js';
 import { ensureWasmInit } from './wasm_init';
@@ -102,7 +102,7 @@ export interface DeviceLinkingProps {
      * behaviour (encode/decode the QR payload and derive the safety number
      * locally), so existing render sites are unchanged.
      */
-    transport?: RelayTransport;
+    transport?: RelayOps;
     /**
      * MD-16: this device's identity handle. Required for either handshake role:
      * the new device creates its receiver session from it, the primary signs

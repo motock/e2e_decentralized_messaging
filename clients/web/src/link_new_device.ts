@@ -74,7 +74,8 @@
 
 import * as wasm from '../../../core/bindings/wasm/pkg/index.js';
 import type { IdentityHandle, SessionHandle } from '../../../core/bindings/wasm/pkg/index.js';
-import { RelayError, type RelayTransport } from './relay_transport';
+import { RelayError } from './relay_transport';
+import type { RelayOps } from './multi_relay_transport';
 import { toConversationDeviceList } from './discovery';
 import type { DeviceList } from './Conversation';
 
@@ -119,7 +120,7 @@ export interface LinkRequest {
  *   no state is retained, so the caller may simply retry.
  */
 export async function beginLinkRequest(
-    transport: RelayTransport,
+    transport: RelayOps,
     identityHandle: IdentityHandle,
 ): Promise<LinkRequest> {
     const receiverSession = wasm.create_receiver_session(identityHandle);
@@ -166,7 +167,7 @@ export interface LinkResponse {
 }
 
 export interface AwaitLinkResponseOptions {
-    transport: RelayTransport;
+    transport: RelayOps;
     /** Relay recipient id the response is addressed to (the derived link key). */
     linkKey: string;
     /** Receiver session retained from `beginLinkRequest`. */
@@ -473,7 +474,7 @@ function withAbort<T>(promise: Promise<T>, signal: AbortSignal | undefined): Pro
  * surfaced immediately.
  */
 async function pickupWithRetry(
-    transport: RelayTransport,
+    transport: RelayOps,
     linkKey: string,
     maxAttempts: number,
     delayMs: number,

@@ -9,7 +9,7 @@
 //! Relays do not talk to each other, so two people can exchange messages only
 //! if their lists share at least one relay.
 
-import { getRelayWsUrl } from './relay_transport';
+import { getRelayWsUrl, RelayTransport, type RelayTransportOptions } from './relay_transport';
 
 const RELAY_LIST_KEY = 'relayWsUrls';
 
@@ -204,4 +204,31 @@ export class MultiRelayTransport implements RelayOps {
     close(): void {
         for (const transport of this.transports) transport.close();
     }
+}
+
+/**
+ * Split a comma-separated relay list as a person types it: trims each entry
+ * and drops empty ones. Does not validate the addresses.
+ */
+export function splitRelayList(text: string): string[] {
+    return text
+        .split(',')
+        .map((entry) => entry.trim())
+        .filter((entry) => entry !== '');
+}
+
+/**
+ * Build the transport for a relay list.
+ *
+ * One relay gives a plain `RelayTransport`, exactly as if it had been
+ * constructed directly. Several give a `MultiRelayTransport` over one
+ * `RelayTransport` each. `args` (the envelope kind, then the options) are
+ * passed to every `RelayTransport` unchanged. Throws when `urls` is empty.
+ */
+export function connectRelays(
+    urls: string[],
+    ...args: [kind?: string, options?: RelayTransportOptions]
+): RelayOps {
+    const transports = urls.map((url) => new RelayTransport(url, ...args));
+    return transports.length === 1 ? transports[0] : new MultiRelayTransport(transports);
 }
