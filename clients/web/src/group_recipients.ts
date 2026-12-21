@@ -594,10 +594,9 @@ export interface GroupFanoutPlan {
      * Every distinct device address to deliver to, in first-seen order.
      *
      * A group envelope carries ONE ciphertext: the per-message key is wrapped
-     * separately for each roster identity key, so the same bytes are delivered
-     * to every device mailbox. The relay keys its tag map by
-     * `(recipient_id, envelope hash)`, so N deliveries of identical bytes stay
-     * independent.
+     * separately for each roster identity key. The caller's `send` callback
+     * seals that one ciphertext separately to each device's identity key before
+     * delivery, so each mailbox receives different bytes.
      */
     addresses: string[];
     /** The same addresses grouped by member, for per-member outcome reporting. */
@@ -678,9 +677,10 @@ export interface GroupFanoutOutcome {
 /**
  * Deliver one ciphertext to every device address in `plan`, then summarise.
  *
- * The ciphertext is encrypted ONCE by the caller and passed to every device
- * unchanged (a fresh copy per send, so a transport that transfers or mutates
- * its buffer cannot corrupt the others). Nothing here re-encrypts or
+ * The ciphertext is encrypted ONCE by the caller and handed to `send` for every
+ * device; `send` seals it to that device's identity key before delivery. Each
+ * call receives a fresh copy, so a transport that transfers or mutates its
+ * buffer cannot corrupt the others. Nothing here re-encrypts or
  * re-persists: the ratchet advanced once, before the fan-out.
  *
  * Deliveries are awaited together and failures are collected per device rather

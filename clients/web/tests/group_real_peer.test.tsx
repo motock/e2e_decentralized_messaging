@@ -102,6 +102,9 @@ vi.mock('../../../core/bindings/wasm/pkg/index.js', () => {
         return ciphertext;
     }
 
+    function seal_for_identity(_recipientKey: Uint8Array, inner: Uint8Array) { return inner; }
+    function open_sealed_for_identity(_identity: IdentityHandle, sealed: Uint8Array) { return sealed; }
+
     function derive_safety_number() { return '00000 00000 00000 00000'; }
 
     // The real binding extracts the identity key from a prekey bundle. In
@@ -172,6 +175,8 @@ vi.mock('../../../core/bindings/wasm/pkg/index.js', () => {
         group_remove_member,
         group_encrypt,
         group_decrypt,
+        seal_for_identity,
+        open_sealed_for_identity,
         derive_safety_number,
         bundle_identity_key_bytes,
         group_to_bytes,

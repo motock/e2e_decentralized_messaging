@@ -3,21 +3,22 @@
  * GF-3: fan the group ciphertext out to every recipient DEVICE address.
  *
  * A group envelope carries one ciphertext whose per-message key is wrapped
- * separately for each roster identity key, so the same bytes must be delivered
- * to every device mailbox — the bare handle for device 0 and
- * `${handle}:${deviceId}` for each linked device. The relay keys its tag map by
- * `(recipient_id, envelope hash)`, so N deliveries of identical bytes stay
- * independent.
+ * separately for each roster identity key. That one ciphertext is sealed
+ * separately to each device's identity key before delivery (HARD-5), so every
+ * device mailbox — the bare handle for device 0 and `${handle}:${deviceId}` for
+ * each linked device — receives different bytes, and the relay cannot read the
+ * roster from them.
  *
  * These tests drive the real hook (`useGroupConversation`) with the WASM
  * bindings, the storage gate and the relay transport mocked at their seams, and
  * pin:
  *
- *  - a two-device member receives two sends (bare + `:2`) with byte-identical
- *    ciphertext;
+ *  - a two-device member receives two sends (bare + `:2`), each sealed to that
+ *    device's own identity key;
  *  - the sender's own second device receives exactly one send;
  *  - exactly one `group_encrypt` and one persist per send (no per-device
- *    re-encryption or re-persistence);
+ *    re-encryption or re-persistence), and one `seal_for_identity` per device;
+ *  - a device whose seal fails is sent nothing while the others still receive;
  *  - one device failing reports `partial` while the other still receives;
  *  - every device failing reports `failed`;
  *  - no duplicate addresses are ever delivered to;
@@ -37,6 +38,7 @@ const mocks = vi.hoisted(() => ({
     group_to_bytes: vi.fn(),
     group_from_bytes: vi.fn(),
     bundle_identity_key_bytes: vi.fn(),
+    seal_for_identity: vi.fn(),
 }));
 
 vi.mock('../../../core/bindings/wasm/pkg/index.js', () => ({
@@ -49,6 +51,7 @@ vi.mock('../../../core/bindings/wasm/pkg/index.js', () => ({
     group_to_bytes: mocks.group_to_bytes,
     group_from_bytes: mocks.group_from_bytes,
     bundle_identity_key_bytes: mocks.bundle_identity_key_bytes,
+    seal_for_identity: mocks.seal_for_identity,
     IdentityHandle: class {
         constructor(public bytes: Uint8Array) {}
         public_bytes() {
@@ -104,8 +107,12 @@ function discoveryWith(blobs: Record<string, Uint8Array>): DiscoveryTransport {
     };
 }
 
-/** The ciphertext `group_encrypt` returns; every device must receive these bytes. */
+/** The ciphertext `group_encrypt` returns; each device receives it sealed to its own key. */
 const CIPHERTEXT = new Uint8Array([0xaa, 0xbb, 0xcc, 0xdd]);
+
+/** The fake sealed form: the recipient key followed by the inner bytes. */
+const sealedTo = (recipientKey: Uint8Array) =>
+    Array.from(Uint8Array.from([...recipientKey, ...CIPHERTEXT]));
 
 interface Harness {
     sent: Array<{ address: string; ciphertext: Uint8Array }>;
@@ -193,6 +200,9 @@ describe('GF-3 group device fan-out', () => {
         mocks.group_encrypt.mockReturnValue(CIPHERTEXT);
         mocks.group_to_bytes.mockReturnValue(new Uint8Array([0x01]));
         mocks.bundle_identity_key_bytes.mockReturnValue(key(0xa1));
+        mocks.seal_for_identity.mockImplementation((recipientKey: Uint8Array, inner: Uint8Array) =>
+            Uint8Array.from([...recipientKey, ...inner]),
+        );
         mocks.verify_device_list.mockReturnValue(
             verifiedList(1, [
                 { deviceId: 0, identityKey: key(0xa1) },
@@ -201,13 +211,39 @@ describe('GF-3 group device fan-out', () => {
         );
     });
 
-    it('sends the same ciphertext to every device of a two-device member', async () => {
+    it('seals the one ciphertext separately to each device of a two-device member', async () => {
         const { sent } = await runSend({});
 
         expect(sent.map((s) => s.address).sort()).toEqual(['alice', 'alice:2']);
-        for (const delivery of sent) {
-            expect(Array.from(delivery.ciphertext)).toEqual(Array.from(CIPHERTEXT));
+        const byAddress = new Map(sent.map((s) => [s.address, Array.from(s.ciphertext)]));
+        expect(byAddress.get('alice')).toEqual(sealedTo(key(0xa1)));
+        expect(byAddress.get('alice:2')).toEqual(sealedTo(key(0xa2)));
+    });
+
+    it('calls group_encrypt once and seal_for_identity once per device', async () => {
+        await runSend({});
+
+        expect(mocks.group_encrypt).toHaveBeenCalledTimes(1);
+        expect(mocks.seal_for_identity).toHaveBeenCalledTimes(2);
+    });
+
+    it('seals the unchanged group ciphertext for every device', async () => {
+        await runSend({});
+
+        for (const call of mocks.seal_for_identity.mock.calls) {
+            expect(Array.from(call[1])).toEqual(Array.from(CIPHERTEXT));
         }
+    });
+
+    it('sends nothing to a device whose seal fails, and still sends to the others', async () => {
+        mocks.seal_for_identity.mockImplementation((recipientKey: Uint8Array, inner: Uint8Array) => {
+            if (recipientKey[1] === 0xa2) throw new Error('seal failed');
+            return Uint8Array.from([...recipientKey, ...inner]);
+        });
+
+        const { sent } = await runSend({});
+
+        expect(sent.map((s) => s.address)).toEqual(['alice']);
     });
 
     it("sends once to the sender's own second device", async () => {
@@ -220,7 +256,7 @@ describe('GF-3 group device fan-out', () => {
 
         const ownDeliveries = sent.filter((s) => s.address.startsWith('me'));
         expect(ownDeliveries.map((s) => s.address)).toEqual(['me:3']);
-        expect(Array.from(ownDeliveries[0].ciphertext)).toEqual(Array.from(CIPHERTEXT));
+        expect(Array.from(ownDeliveries[0].ciphertext)).toEqual(sealedTo(key(0x13)));
     });
 
     it("does not count the sender's own devices as a member in the outcome", async () => {

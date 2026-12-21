@@ -14,6 +14,7 @@ import {
     fanOutGroupCiphertext,
     type HeldDeviceList,
 } from './group_recipients';
+import { sealingKeysByAddress, sealGroupCiphertext, openSealedGroupEnvelope } from './group_sealing';
 import {
     reconcileRoster,
     validatedRosterDeviceKeys,
@@ -781,6 +782,19 @@ export function useGroupConversation({
                 if (seenEnvelopesRef.current.has(envelopeKey)) return;
                 seenEnvelopesRef.current.add(envelopeKey);
 
+                // The relay only ever holds the sealed form. Open it before
+                // anything reads the roster; an envelope that does not open
+                // (unsealed, sealed to another device, or tampered) is discarded.
+                const inner = openSealedGroupEnvelope(currentSelf, envelope);
+                if (inner === null) {
+                    console.warn('group envelope could not be opened; discarded');
+                    setDecryptionWarning(
+                        'A received group message could not be verified and was discarded. ' +
+                        'This may indicate a tampered or corrupted message.',
+                    );
+                    return;
+                }
+
                 // Decrypt — fail closed. A tampered/corrupted envelope throws
                 // here; we surface a warning and never render any plaintext.
 
@@ -789,7 +803,7 @@ export function useGroupConversation({
                 // user's own key is not in it this envelope was not addressed to
                 // us (a non-member's envelope, or a malformed one) — reject it
                 // without producing any plaintext.
-                const roster = parseWrapperRoster(envelope);
+                const roster = parseWrapperRoster(inner);
                 const selfPublicBytes = currentSelf.public_bytes();
                 if (!roster || !roster.some((key) => bytesEqual(key, selfPublicBytes))) {
                     console.warn('group envelope is not addressed to this member; discarded');
@@ -809,7 +823,7 @@ export function useGroupConversation({
 
                 let plaintext: Uint8Array;
                 try {
-                    plaintext = group_decrypt(currentGroup, currentSelf, envelope);
+                    plaintext = group_decrypt(currentGroup, currentSelf, inner);
                 } catch (e) {
                     const msg = e instanceof Error ? e.message : String(e);
                     console.warn('group_decrypt failed for picked-up envelope', { error: msg });
@@ -1159,27 +1173,34 @@ export function useGroupConversation({
         }
         // ── GF-3: fan the one ciphertext out to every recipient DEVICE ──────
         // A group envelope carries ONE ciphertext whose per-message key is
-        // wrapped separately for each roster identity key, so the same bytes go
-        // to every device mailbox: the bare handle for device 0 and
-        // `${handle}:${deviceId}` for each linked device (including the
-        // sender's own other devices, which the resolver emits). The relay keys
-        // its tag map by `(recipient_id, envelope hash)`, so N deliveries of
-        // identical bytes keep independent tags.
+        // wrapped separately for each roster identity key. That ciphertext is
+        // encrypted once, then sealed separately to each device's identity key
+        // before delivery (`sealGroupCiphertext`), so the relay sees neither the
+        // roster nor identical bytes across mailboxes. The bare handle is used
+        // for device 0 and `${handle}:${deviceId}` for each linked device
+        // (including the sender's own other devices, which the resolver emits).
+        // A device whose copy cannot be sealed is reported as a failed device
+        // and is sent nothing.
         //
         // Nothing here re-encrypts or re-persists per device: the ratchet
         // advanced once, above, and the blob was saved once. The fan-out only
-        // delivers.
+        // seals and delivers.
         //
         // GRP-7: the fan-out is AWAITED and its per-member outcome is recorded
         // rather than swallowed by a fire-and-forget `.catch(console.warn)`.
         // Failures are collected per device, so one device's relay failure is
         // not reported as a blanket failure of a send that did reach the
         // others, and a rejected delivery is never counted as a success.
+        const sealingKeys = sealingKeysByAddress(resolved.recipients);
         const fanout = await fanOutGroupCiphertext({
             plan: planGroupFanout(resolved.recipients),
             ciphertext,
-            send: (address, bytes) =>
-                runTransportOp(() => transportRef.current.sendEnvelope(address, bytes)),
+            // Async so a synchronous seal failure becomes a rejection that
+            // `fanOutGroupCiphertext` collects for this device alone.
+            send: async (address, bytes) => {
+                const sealed = sealGroupCiphertext(sealingKeys, address, bytes);
+                await runTransportOp(() => transportRef.current.sendEnvelope(address, sealed));
+            },
             onDeviceFailure: ({ address, error }) => {
                 // Only the address and the error class: an address is a public
                 // mailbox id, and a transport error message is not guaranteed

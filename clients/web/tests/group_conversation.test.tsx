@@ -70,6 +70,15 @@ vi.mock('../../../core/bindings/wasm/pkg/index.js', () => {
         return ciphertext;
     }
 
+    function seal_for_identity(_recipientKey: Uint8Array, inner: Uint8Array) {
+        return inner;
+    }
+
+    function open_sealed_for_identity(_identity: IdentityHandle, sealed: Uint8Array) {
+        if (!encryptionMembers.has(ciphertextKey(sealed))) throw new Error('open failed');
+        return sealed;
+    }
+
     function derive_safety_number(_localKey: Uint8Array, _remoteKey: Uint8Array) {
         return '00000 00000';
     }
@@ -143,6 +152,8 @@ vi.mock('../../../core/bindings/wasm/pkg/index.js', () => {
         group_remove_member,
         group_encrypt,
         group_decrypt,
+        seal_for_identity,
+        open_sealed_for_identity,
         derive_safety_number,
         group_to_bytes,
         group_from_bytes,
