@@ -36,7 +36,7 @@ No server ever sees plaintext or owns identity; relays are cryptographically bli
 
 | Path | What it is |
 |---|---|
-| `core/crypto` | `libsignal`-backed identity keys, sessions, sealed sender |
+| `core/crypto` | `libsignal`-backed identity keys, sessions, sealed 1:1 envelopes (see `docs/threat-model.md` §4.1) |
 | `core/protocol` | Session/group (Sender Keys) management and wire format |
 | `core/transport` | `libp2p`-based P2P transport: DHT discovery, relay, padding |
 | `core/storage` | SQLCipher-backed encrypted-at-rest local store |
