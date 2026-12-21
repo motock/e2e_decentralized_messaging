@@ -48,6 +48,9 @@ use thiserror::Error;
 
 use crypto::{DoubleRatchetSession, IdentityKeyPairExt};
 
+#[path = "fanout_sealed.rs"]
+mod sealed;
+
 /// Drive an async future to completion, regardless of what runtime (if any) is active
 /// on the calling thread.
 ///
@@ -146,6 +149,11 @@ pub enum FanoutError {
     /// session, replayed envelope, or corrupted ciphertext.
     #[error("decrypt failed for device {0}: {1}")]
     Decrypt(DeviceId, crypto::SessionError),
+    /// The sealed envelope for a device could not be built or opened, or no identity key is
+    /// stored for the device to seal to. Carries no detail: key material and store state are
+    /// not safe to relay.
+    #[error("sealed envelope failed for device {0}")]
+    Seal(DeviceId),
     /// `decrypt_as` was called with an identity that does not correspond to any device
     /// currently tracked by this fan-out. The fan-out is the source of truth for which
     /// identities participate.
