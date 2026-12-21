@@ -354,9 +354,10 @@ pub fn identity_from_bytes(bytes: &[u8]) -> Result<IdentityHandle, WasmError> {
 /// Generate a PQXDH prekey bundle for the identity behind `identity_handle` and serialize it
 /// to a self-delimiting byte vector (see `crypto::session::bundle_to_bytes`).
 ///
-/// The bundle includes the identity key, a signed prekey, a Kyber KEM prekey, and a one-time
-/// prekey. The byte format is an internal length-prefixed concatenation — it does NOT match
-/// the `/spec` protobuf wire format (which carries transport-layer fields this struct excludes).
+/// The bundle includes the identity key, a signed prekey and a Kyber KEM prekey. It carries no
+/// one-time prekey, so any number of senders can start a session from it. The byte format is
+/// an internal length-prefixed concatenation — it does NOT match the `/spec` protobuf wire
+/// format (which carries transport-layer fields this struct excludes).
 ///
 /// # Errors
 ///
