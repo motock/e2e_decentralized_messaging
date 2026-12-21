@@ -253,12 +253,24 @@ fn should_refuse_device_suffix_above_u32_range() {
 }
 
 #[test]
-fn should_refuse_account_id_without_canonical_padding() {
+fn should_refuse_account_id_in_non_canonical_base64() {
     let primary = new_identity();
     let account = b64_encode(&public_bytes(&primary));
-    let unpadded = account.trim_end_matches('=');
+    // `b64_decode` strips spaces, so this decodes to the same 33 bytes but is not the
+    // canonical spelling: re-encoding the bytes does not give this string back.
+    let spaced = format!("{} {}", &account[..4], &account[4..]);
 
-    let result = check_binding(&format!("{unpadded}:1"), &public_bytes(&primary), no_loader);
+    let result = check_binding(&format!("{spaced}:1"), &public_bytes(&primary), no_loader);
+
+    assert_eq!(result, Err(AuthFailure::NotBindable));
+}
+
+#[test]
+fn should_refuse_account_id_that_is_not_33_bytes() {
+    let owner = public_bytes(&new_identity());
+    let short_account = b64_encode(&[5u8; 32]);
+
+    let result = check_binding(&format!("{short_account}:1"), &owner, no_loader);
 
     assert_eq!(result, Err(AuthFailure::NotBindable));
 }
