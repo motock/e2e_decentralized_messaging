@@ -74,7 +74,7 @@ interface DeviceListBindings {
     /** Sign a versioned list; returns the on-the-wire blob. */
     sign_device_list(
         primaryPrivateBytes: Uint8Array,
-        version: number,
+        version: bigint,
         packedEntries: Uint8Array,
     ): Uint8Array;
     /** `u64_le(version) || packed entries`, verified against `expectedAccount`. */
@@ -303,7 +303,7 @@ export async function buildAndPublishLinkedList(
     const version = currentVersion + 1;
     const signedListBytes = deviceListWasm.sign_device_list(
         primaryIdentityHandle.private_bytes(),
-        version,
+        BigInt(version),
         packEntries(nextEntries),
     );
 

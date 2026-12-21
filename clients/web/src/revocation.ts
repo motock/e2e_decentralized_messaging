@@ -55,7 +55,7 @@ interface DeviceListBindings {
     /** Sign a versioned list; returns the on-the-wire blob. */
     sign_device_list(
         primaryPrivateBytes: Uint8Array,
-        version: number,
+        version: bigint,
         packedEntries: Uint8Array,
     ): Uint8Array;
 }
@@ -142,7 +142,7 @@ export async function revokeDevice({
     // entry portion of the packed buffer.
     const signedListBytes = deviceListWasm.sign_device_list(
         primaryIdentityHandle.private_bytes(),
-        nextVersion,
+        BigInt(nextVersion),
         packEntries(nextVersion, remaining).subarray(VERSION_PREFIX_LEN),
     );
 
