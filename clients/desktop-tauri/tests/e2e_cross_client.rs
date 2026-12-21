@@ -22,8 +22,9 @@
 use std::path::Path;
 use std::time::Duration;
 
+use base64::engine::general_purpose::STANDARD as B64;
+use base64::Engine;
 use clients_desktop_tauri::relay_client::{EnvelopeKind, RelayClient, RelayError};
-use core_crypto::ratchet_session::identity_hash;
 use core_crypto::IdentityKeyPair;
 use core_crypto::{derive_safety_number, generate_identity_key_pair, DoubleRatchetSession};
 use core_storage::EncryptedStore;
@@ -58,13 +59,10 @@ fn load_or_create_identity(dir: &Path) -> IdentityKeyPair {
     identity
 }
 
-/// The stable 32-byte peer id the transport addresses peers by: SHA-256 of the serialized
-/// public identity key (see `core_crypto::ratchet_session::identity_hash`).
+/// The bare mailbox id the relay can bind to this identity: standard base64 of the serialized
+/// public identity key. A mailbox is only owner-authenticatable in this form.
 fn recipient_id(identity: &IdentityKeyPair) -> String {
-    identity_hash(identity)
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect()
+    B64.encode(identity.identity_key().serialize())
 }
 
 /// Public identity key bytes, as `derive_safety_number` expects them.
@@ -102,6 +100,13 @@ async fn cross_client_smoke_test() {
         .await
         .expect("connect desktop client timed out")
         .expect("desktop client connects to the relay");
+    tokio::time::timeout(
+        STEP,
+        desktop_client.authenticate(&desktop_id, &desktop_identity),
+    )
+    .await
+    .expect("authenticate desktop client timed out")
+    .expect("desktop client authenticates for its own mailbox");
 
     // --- The web client connects to the same relay ------------------------------------
     let mut web_client = tokio::time::timeout(STEP, RelayClient::connect(&relay_url))
