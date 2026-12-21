@@ -3,10 +3,12 @@
 <head>
     <meta charset="UTF-8" />
     <title>Web Client</title>
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src 'self' ws: wss:; script-src 'self'; style-src 'self' 'unsafe-inline'" />
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src 'self' ws: wss:; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'" />
 <!--
   The connect-src directive allows WebSocket connections to any host.
   This is required because the relay URL is user-configurable at runtime.
+  The script-src directive adds 'wasm-unsafe-eval' so the browser may compile the
+  WebAssembly core. It permits WebAssembly only: eval() and inline scripts stay blocked.
 -->
     <script type="module" src="./src/main.tsx"></script>
 </head>
