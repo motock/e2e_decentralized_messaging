@@ -7,9 +7,25 @@
 pub mod backup;
 
 use std::path::Path;
+use std::sync::Once;
 
 use rusqlite::Connection;
 use zeroize::Zeroize;
+
+/// Runs the database library's one-time start-up to completion before any store is opened.
+///
+/// SQLite marks itself initialised, releases its lock, and only then runs SQLCipher's own start-up
+/// (`sqlite3_initialize` calling `sqlcipher_extra_init`). A second thread that opens its first
+/// connection in that gap gets "An error occurred with PRAGMA key or rekey" from `PRAGMA key`,
+/// because SQLCipher is not ready yet. Opening a throwaway in-memory connection inside a `Once`
+/// makes one thread finish the whole start-up while every other caller waits.
+fn finish_database_startup() {
+    static STARTED: Once = Once::new();
+    STARTED.call_once(|| {
+        // Only the start-up matters. If this open fails, the real open below reports the error.
+        drop(Connection::open_in_memory());
+    });
+}
 
 /// A raw 256-bit key used to encrypt/decrypt a [`Store`]'s SQLCipher database.
 ///
@@ -99,6 +115,7 @@ impl Store {
     /// `path` — `PRAGMA key` itself never errors, so this performs a real read against the
     /// database to force SQLCipher to validate the key before returning a usable `Store`.
     pub fn open(path: &Path, key: &StoreKey) -> Result<Self, StoreError> {
+        finish_database_startup();
         let conn = Connection::open(path)?;
         conn.execute_batch(&format!("PRAGMA key = \"{}\";", key.as_sqlcipher_literal()))?;
 
