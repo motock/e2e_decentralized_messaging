@@ -138,6 +138,7 @@ and §10, not v1).
 - **Trusted to**: store and forward opaque ciphertext envelopes for offline delivery, within a bounded TTL, without being able to decrypt them. The relay's state now persists across restarts; envelopes survive restarts and are retained only until their TTL expires, enforced by wall‑clock expiry. The store uses plain SQLite via rusqlite without SQLCipher, so there is no at‑rest encryption; this is an accepted limitation because the relay only holds sender‑encrypted ciphertext and the threat model already assumes a relay can read its own storage.
 - **Explicitly not trusted with**: message content (protected by the E2E layer above it, independent of relay behavior) or, ideally, the cryptographic sender field (Sealed Sender). A relay is assumed **actively malicious** in this model, not merely curious — see §5.1.
 - **Metadata exposure**: recipient routing hint, envelope size/count, connection timing and source IP of whoever connects to push/pull envelopes, retention of undelivered envelopes for up to the TTL window. Sealed Sender does **not** remove the source IP/peer ID a relay observes when a sender pushes an envelope — a relay can still correlate "who connected, when, with what envelope size" even though it cannot read the sealed sender‑identity field inside the envelope. This also means Sealed Sender alone does not stop an abusive sender from flooding a relay; abuse control is the separate proof‑of‑work/rate‑limiting item in `PLAN.md` §3 and §10.
+- **Enforces**: mailbox ownership. Draining a mailbox and replacing its prekey bundle or discovery blob require a per-connection proof (`authenticate`, spec/v0.md §6.2) that the connection holds the identity key the mailbox id is bound to; proof of work alone no longer suffices.
 
 ### 4.55 Web client layer (browser/WASM: reduced threat model)
 
@@ -190,6 +191,17 @@ compromised by an attacker who gains full read/write access to its storage and l
   through can still mount a targeted denial-of-service or timing-correlation attack; relay
   diversity is a deployment-level mitigation, not a protocol guarantee, and should be called
   out to operators/users.
+- **Mailbox ownership residual risk (spec/v0.md §6.2)**: the ownership proof does not
+  constrain a malicious relay, and it discloses identity bindings to that relay:
+  - (a) at authentication time the relay learns which identity key owns which mailbox: a NEW
+    device's key for its `link:` mailbox before linking completes, and each linked device's key
+    for its `account:device` mailbox;
+  - (b) a compromised account primary key still owns every mailbox of that account, because it
+    can sign a device list naming any key;
+  - (c) a linked device stops being able to authenticate once its account's stored device list
+    expires (7-day discovery TTL), until the primary republishes it;
+  - (d) a malicious relay can simply ignore enforcement. This control protects users from other
+    relay clients, not from the relay operator.
 
 ### 5.2 Malicious DHT peer
 
