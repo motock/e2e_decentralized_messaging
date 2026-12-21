@@ -41,7 +41,7 @@ import {
     create_receiver_session,
     publish_bundle_bytes,
     establish_session_from_bundle,
-    encrypt_message,
+    encrypt_message_sealed,
 } from '../../../core/bindings/wasm/pkg/index.js';
 
 /** Minimal PersistedIdentity-shaped wrapper around a real wasm IdentityHandle. */
@@ -59,7 +59,7 @@ function setupDirect() {
     return {
         bob: toIdentity(bobIdentity),
         bobSession,
-        encryptToBob: (t: string) => encrypt_message(aliceSession, new TextEncoder().encode(t)),
+        encryptToBob: (t: string) => encrypt_message_sealed(aliceSession, new TextEncoder().encode(t)),
     };
 }
 

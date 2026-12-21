@@ -17,7 +17,7 @@
 // transport, the storage key and IndexedDB are mocked — same harness as
 // `app_device_fanout.test.tsx`.
 //
-// The fan-out trio (`FanoutDeviceInput`, `fanout_establish`, `fanout_encrypt`)
+// The fan-out trio (`FanoutDeviceInput`, `fanout_establish`, `fanout_encrypt_sealed`)
 // is additionally stubbed here: this suite pins the ADDRESSING of the fan-out
 // envelopes, not the crypto, and the locally available wasm pkg predates the
 // fan-out bindings. Everything else (identity generation, prekey bundles,
@@ -55,7 +55,7 @@ vi.mock('../src/relay_transport', () => ({
 }));
 
 // Stub ONLY the fan-out bindings; every other export is the real wasm module.
-// `fanout_encrypt` returns one envelope per input device, in input order, with
+// `fanout_encrypt_sealed` returns one envelope per input device, in input order, with
 // the device id echoed back — exactly the shape the send loop consumes.
 vi.mock('../../../core/bindings/wasm/pkg/index.js', async (importOriginal) => {
     const actual = await importOriginal<Record<string, unknown>>();
@@ -70,7 +70,7 @@ vi.mock('../../../core/bindings/wasm/pkg/index.js', async (importOriginal) => {
         ...actual,
         FanoutDeviceInput,
         fanout_establish: (_handle: unknown, inputs: FanoutDeviceInput[]) => ({ inputs }),
-        fanout_encrypt: (handle: { inputs: FanoutDeviceInput[] }, plaintext: Uint8Array) =>
+        fanout_encrypt_sealed: (handle: { inputs: FanoutDeviceInput[] }, plaintext: Uint8Array) =>
             handle.inputs.map((input) => ({
                 device_id: input.deviceId,
                 envelope: Uint8Array.from([input.deviceId, ...plaintext]),

@@ -34,7 +34,7 @@ import { publishPrekeyForIdentity, type PersistedIdentity } from '../src/identit
 import {
     generate_identity,
     establish_session_from_bundle,
-    encrypt_message,
+    encrypt_message_sealed,
     type IdentityHandle,
     type SessionHandle,
 } from '../../../core/bindings/wasm/pkg/index.js';
@@ -83,7 +83,7 @@ describe('receive loop integration: published bundle ↔ receiver session', () =
         const aliceIdentity = generate_identity();
         const aliceSession = establish_session_from_bundle(aliceIdentity, publishedBundle!);
         const plaintext = 'integration: hello from alice!';
-        const envelope = encrypt_message(
+        const envelope = encrypt_message_sealed(
             aliceSession,
             new TextEncoder().encode(plaintext),
         );
@@ -138,7 +138,7 @@ describe('receive loop integration: published bundle ↔ receiver session', () =
         const aliceIdentity = generate_identity();
         const aliceSession = establish_session_from_bundle(aliceIdentity, publishedBundle!);
         const plaintext = 'stale-closure: hello after delay!';
-        const envelope = encrypt_message(
+        const envelope = encrypt_message_sealed(
             aliceSession,
             new TextEncoder().encode(plaintext),
         );
