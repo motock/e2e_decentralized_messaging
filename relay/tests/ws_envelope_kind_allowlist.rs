@@ -11,8 +11,13 @@
 //! pickup still reports NotFound.
 
 use futures::{SinkExt, StreamExt};
-use relay::ws;
+use libsignal_protocol::IdentityKeyPair;
+use protocol::relay_auth::sign_relay_auth;
+use rand::TryRngCore;
+use relay::store::{Mailbox, DEFAULT_MAX_ENVELOPES_PER_RECIPIENT};
+use relay::ws::{self, WsState};
 use serde_json::Value;
+use std::time::Duration;
 use tokio_tungstenite::connect_async;
 use tokio_tungstenite::tungstenite::Message;
 
@@ -136,12 +141,60 @@ async fn pickup_envelope(stream: &mut WsStream, recipient_id: &str, kind: Option
     ws_round_trip(stream, req).await
 }
 
+/// A listener with owner-only ops gated on authentication (enforcement on).
+async fn start_enforcing_listener(rate_limit_per_minute: u32) -> ws::WsListenerHandle {
+    let mut state = WsState::new_with(
+        Mailbox::new(DEFAULT_MAX_ENVELOPES_PER_RECIPIENT),
+        rate_limit_per_minute,
+        Duration::from_secs(60),
+    );
+    state.enforce_mailbox_auth = true;
+    ws::start_ws_listener_for_test_with_state(state).await
+}
+
+/// A new owner key and its mailbox id (the base64 of the serialized identity key).
+fn fresh_mailbox() -> (IdentityKeyPair, String) {
+    let key = IdentityKeyPair::generate(&mut rand::rngs::OsRng.unwrap_err());
+    let id = ws::b64_encode(&key.identity_key().serialize());
+    (key, id)
+}
+
+/// Request a challenge for `recipient_id`, sign it with `key` and assert the relay
+/// authorises this connection for that mailbox.
+async fn authenticate(stream: &mut WsStream, recipient_id: &str, key: &IdentityKeyPair) {
+    let req = serde_json::json!({ "op": "challenge", "recipient_id": recipient_id });
+    let resp = ws_round_trip(stream, req).await;
+    assert_eq!(resp["ok"], true, "challenge request must succeed: {resp}");
+    let challenge_id = resp["challenge_id"].as_str().expect("challenge_id field");
+
+    // Wire format: context_len(2 BE) || context || nonce(16) || difficulty(4 BE)
+    let wire = ws::b64_decode(resp["challenge"].as_str().expect("challenge field"))
+        .expect("challenge wire decode");
+    let context_len = u16::from_be_bytes([wire[0], wire[1]]) as usize;
+    let nonce = &wire[2 + context_len..2 + context_len + 16];
+    let signature = sign_relay_auth(key, recipient_id, nonce).expect("sign must succeed");
+
+    let req = serde_json::json!({
+        "op": "authenticate",
+        "recipient_id": recipient_id,
+        "challenge_id": challenge_id,
+        "owner_key": ws::b64_encode(&key.identity_key().serialize()),
+        "signature": ws::b64_encode(&signature),
+    });
+    let resp = ws_round_trip(stream, req).await;
+    assert_eq!(
+        resp,
+        serde_json::json!({"ok": true}),
+        "authenticate must succeed: {resp}"
+    );
+}
+
 // ── tests ────────────────────────────────────────────────────────────────────
 
 /// The two known kinds (and an absent kind) are accepted.
 #[tokio::test]
 async fn allow_listed_kinds_are_accepted() {
-    let handle = ws::start_ws_listener_for_test(60).await;
+    let handle = start_enforcing_listener(60).await;
     let mut stream = ws_connect(handle.addr).await;
 
     for kind in ["direct", "group"] {
@@ -164,11 +217,14 @@ async fn allow_listed_kinds_are_accepted() {
 /// body and the envelope is NOT queued.
 #[tokio::test]
 async fn unlisted_kinds_are_rejected_with_invalid_kind() {
-    let handle = ws::start_ws_listener_for_test(60).await;
+    let handle = start_enforcing_listener(60).await;
     let mut stream = ws_connect(handle.addr).await;
 
+    let (owner, owned_id) = fresh_mailbox();
+    let recipient_id = owned_id.as_str();
+    authenticate(&mut stream, recipient_id, &owner).await;
+
     for bogus in ["bogus", "DIRECT", "", "group "] {
-        let recipient_id = "allow-reject";
         let envelope = vec![0x33u8; 16];
         let resp = send_envelope(&mut stream, recipient_id, &envelope, Some(bogus)).await;
         assert_eq!(
@@ -182,7 +238,7 @@ async fn unlisted_kinds_are_rejected_with_invalid_kind() {
     }
 
     // The mailbox is unchanged: nothing was queued by any rejected send.
-    let resp = pickup_envelope(&mut stream, "allow-reject", None).await;
+    let resp = pickup_envelope(&mut stream, recipient_id, None).await;
     assert_eq!(
         resp["ok"], false,
         "the mailbox must be untouched after rejected sends: {resp}"
@@ -195,7 +251,7 @@ async fn unlisted_kinds_are_rejected_with_invalid_kind() {
 /// (the invalid kind was rejected before the PoW gate ever saw it).
 #[tokio::test]
 async fn invalid_kind_is_rejected_before_the_pow_gate() {
-    let handle = ws::start_ws_listener_for_test(60).await;
+    let handle = start_enforcing_listener(60).await;
     let mut stream = ws_connect(handle.addr).await;
 
     let recipient_id = "allow-fastfail";
