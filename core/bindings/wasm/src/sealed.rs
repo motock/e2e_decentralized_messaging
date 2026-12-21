@@ -1,0 +1,100 @@
+//! WASM-facing sealed 1:1 encrypt/decrypt and sealed per-device fan-out.
+//!
+//! These mirror `encrypt_message`, `decrypt_message` and `fanout_encrypt` in the crate root, but
+//! each output is additionally sealed to the recipient's identity key (`crypto::sealed_envelope`),
+//! so the sender's identity hash and key are not visible on the wire. The ratchet step inside is
+//! unchanged; the sealed layer only wraps it.
+//!
+//! A failure in the sealed layer, or a session with no stored remote identity, surfaces as a
+//! `WasmError` with `kind = "Sealed"`. Inner ratchet failures keep the kind their `From`
+//! conversion assigns, and fan-out failures keep the `From<FanoutError>` kinds. Messages are
+//! fixed variant names: no key or payload bytes ever cross into an error.
+
+use wasm_bindgen::prelude::*;
+
+use crypto::ratchet_session::SealedSessionError;
+
+use crate::{block_on, FanoutEnvelope, FanoutHandle, SessionHandle, WasmError};
+
+/// The `WasmError::kind` for failures of the sealed layer itself.
+const KIND: &str = "Sealed";
+
+/// Encrypt `plaintext` on an established sender session and seal the ratchet envelope to the
+/// peer's identity key. The sealed output does not expose the sender's identity hash or key.
+///
+/// # Errors
+///
+/// Returns `WasmError` with `kind = "Sealed"` and message `NoRemoteIdentity` if the session is
+/// receiver-only (no stored peer identity to seal to), or `Seal` if the sealed layer cannot be
+/// built. Returns the `Session` kind from the inner ratchet step otherwise. Never panics.
+#[wasm_bindgen]
+pub fn encrypt_message_sealed(
+    session: &mut SessionHandle,
+    plaintext: &[u8],
+) -> Result<Vec<u8>, WasmError> {
+    block_on(async {
+        session
+            .inner
+            .encrypt_sealed(plaintext)
+            .await
+            .map_err(sealed_error)
+    })
+}
+
+/// Open a sealed envelope produced by [`encrypt_message_sealed`] on a receiver session and
+/// decrypt the ratchet envelope inside it, returning the plaintext. Fails closed: no plaintext is
+/// produced on any error.
+///
+/// # Errors
+///
+/// Returns `WasmError` with `kind = "Sealed"` and message `Seal` if the input is not a sealed
+/// envelope for this device, is truncated, or fails authentication (including tampering). An
+/// unsealed ratchet envelope is rejected here as well. Returns the `Session` kind if the inner
+/// ratchet step fails. Never panics.
+#[wasm_bindgen]
+pub fn decrypt_message_sealed(
+    session: &mut SessionHandle,
+    sealed: &[u8],
+) -> Result<Vec<u8>, WasmError> {
+    block_on(async {
+        session
+            .inner
+            .decrypt_sealed(sealed)
+            .await
+            .map_err(sealed_error)
+    })
+}
+
+/// Encrypt `plaintext` once per currently-tracked device, sealing each envelope to its device's
+/// identity key. Returns one [`FanoutEnvelope`] per surviving recipient.
+///
+/// # Errors
+///
+/// Returns `WasmError` with the `From<FanoutError>` kind (`Fanout`) if the sealed encrypt step
+/// fails for a device, including a device whose sealed envelope cannot be built. Never panics.
+#[wasm_bindgen]
+pub fn fanout_encrypt_sealed(
+    handle: &mut FanoutHandle,
+    plaintext: &[u8],
+) -> Result<Vec<FanoutEnvelope>, WasmError> {
+    let ciphertexts = handle
+        .inner
+        .encrypt_to_all_sealed(plaintext)
+        .map_err(WasmError::from)?;
+
+    Ok(ciphertexts
+        .into_iter()
+        .map(|ciphertext| FanoutEnvelope {
+            device_id: ciphertext.device.0,
+            envelope: ciphertext.envelope,
+        })
+        .collect())
+}
+
+fn sealed_error(err: SealedSessionError) -> WasmError {
+    match err {
+        SealedSessionError::Session(inner) => WasmError::from(inner),
+        SealedSessionError::Seal(_) => WasmError::new(KIND, "Seal"),
+        SealedSessionError::NoRemoteIdentity => WasmError::new(KIND, "NoRemoteIdentity"),
+    }
+}
