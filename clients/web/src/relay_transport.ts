@@ -9,11 +9,24 @@
 //!
 //! ## Discovery blobs (MD-8)
 //!
-//! `publishDiscovery` / `lookupDiscovery` carry an opaque, end-to-end-encrypted
-//! multi-device discovery blob. The relay stores it blind (it never parses the
-//! bytes) and expires it after a TTL, so `lookupDiscovery` returns `null` for
-//! the relay's `NotFound` / `Expired` errors — "nothing to discover yet" is a
-//! normal outcome, not a failure. Every other relay error is surfaced.
+//! `publishDiscovery` / `lookupDiscovery` carry the multi-device discovery blob,
+//! which is the primary-signed device list. `publishDiscovery` stores it without
+//! parsing it; the relay reads an account's list when a linked device
+//! authenticates (see "Mailbox authentication" below). The relay expires it
+//! after a TTL, so `lookupDiscovery` returns `null` for the relay's `NotFound` /
+//! `Expired` errors — "nothing to discover yet" is a normal outcome, not a
+//! failure. Every other relay error is surfaced.
+//!
+//! ## Mailbox authentication (RELAY-AUTH-6)
+//!
+//! `pickupEnvelope`, `publishPrekey` and `publishDiscovery` are owner-only ops.
+//! Before the first such op for a recipient on each WebSocket connection, the
+//! transport runs `challenge` + `authenticate`, signing the relay's nonce with
+//! the identity supplied through `RelayTransportOptions.getAuthSigner`. Proof is
+//! remembered per connection and per recipient id, so a reconnect authenticates
+//! again. A relay `Unauthorized` surfaces as `RelayUnauthorizedError`, never as
+//! an empty mailbox. With no signer configured, owner-only ops go out
+//! unauthenticated and the relay decides.
 //!
 //! ## Envelope kind (GRP-6, out-of-band)
 //!
@@ -37,6 +50,7 @@
 //! used in `backup.ts` for Argon2id; we do not reimplement crypto by hand.
 
 import { createSHA256 } from 'hash-wasm';
+import type { RelayAuthProof, RelayAuthSigner } from './relay_auth';
 
 // ── Config ───────────────────────────────────────────────────────────────────
 
@@ -76,6 +90,28 @@ export class RelayError extends Error {
         super(message);
         this.name = 'RelayError';
     }
+}
+
+/**
+ * The relay refused an op as unauthorised: an owner-only op on a mailbox this
+ * connection has not authenticated for, or a failed `authenticate`. The
+ * message stays `Unauthorized` (the relay's error string).
+ */
+export class RelayUnauthorizedError extends RelayError {
+    constructor() {
+        super('Unauthorized');
+        this.name = 'RelayUnauthorizedError';
+    }
+}
+
+/** Construction options for `RelayTransport`. */
+export interface RelayTransportOptions {
+    /**
+     * Supplies the mailbox-auth signer. A provider rather than a value, so the
+     * identity may load after the transport is constructed. `null` (or no
+     * provider) leaves owner-only ops unauthenticated.
+     */
+    getAuthSigner?: () => RelayAuthSigner | null;
 }
 
 // ── Base64 helpers ──────────────────────────────────────────────────────────
@@ -275,10 +311,18 @@ export class RelayTransport {
      * the ciphertext. `undefined` = tag nothing (legacy behaviour).
      */
     private kind: string | undefined;
+    private readonly options: RelayTransportOptions;
+    /**
+     * Recipient ids this connection has authenticated for. Replaced by an empty
+     * set whenever the socket is replaced or closed, so a reconnect
+     * re-authenticates.
+     */
+    private authenticatedMailboxes = new Set<string>();
 
-    constructor(url?: string, kind?: string) {
+    constructor(url?: string, kind?: string, options: RelayTransportOptions = {}) {
         this.url = url ?? getRelayWsUrl();
         this.kind = kind;
+        this.options = options;
     }
 
     /** Open (or reuse) the WebSocket connection. Resolves when open. */
@@ -291,6 +335,7 @@ export class RelayTransport {
         this.connectPromise = new Promise<void>((resolve, reject) => {
             try {
                 this.ws = new WebSocket(this.url);
+                this.authenticatedMailboxes = new Set<string>();
             } catch (e) {
                 this.connectPromise = null;
                 reject(new RelayError(`failed to create WebSocket: ${e}`));
@@ -313,6 +358,7 @@ export class RelayTransport {
             };
             this.ws.onclose = () => {
                 this.connectPromise = null;
+                this.authenticatedMailboxes = new Set<string>();
                 if (this.pending) {
                     const p = this.pending;
                     this.pending = null;
@@ -343,6 +389,10 @@ export class RelayTransport {
         if (resp.ok === true) {
             p.resolve(resp);
         } else if (resp.ok === false) {
+            if (resp.error === 'Unauthorized') {
+                p.reject(new RelayUnauthorizedError());
+                return;
+            }
             p.reject(new RelayError(resp.error ?? 'unknown relay error'));
         } else {
             p.reject(new RelayError('relay response missing ok field'));
@@ -389,8 +439,50 @@ export class RelayTransport {
         return { challenge: resp.challenge, challengeId: resp.challenge_id };
     }
 
+    /**
+     * Prove ownership of `recipientId`'s mailbox on the current connection.
+     *
+     * Fetches a challenge, signs its nonce with the configured signer, and sends
+     * `authenticate`. The proof is remembered only if the relay accepts it, and
+     * only for the socket it was sent on.
+     */
+    async authenticate(recipientId: string): Promise<void> {
+        const signer = this.options.getAuthSigner?.() ?? null;
+        if (!signer) throw new RelayError('relay auth: no signer configured');
+
+        const { challenge, challengeId } = await this.requestChallenge(recipientId);
+        const nonce = parseChallengeWire(base64ToBytes(challenge)).nonce;
+
+        let proof: RelayAuthProof;
+        try {
+            proof = await signer(recipientId, nonce);
+        } catch {
+            // The cause may carry key material; the message names only the step.
+            throw new RelayError('relay auth: signing failed');
+        }
+
+        await this.ensureConnected();
+        const authenticated = this.authenticatedMailboxes;
+        await this.roundTrip({
+            op: 'authenticate',
+            recipient_id: recipientId,
+            challenge_id: challengeId,
+            owner_key: bytesToBase64(proof.ownerKey),
+            signature: bytesToBase64(proof.signature),
+        });
+        authenticated.add(recipientId);
+    }
+
+    /** Authenticate `recipientId` unless this connection already has. No signer: no-op. */
+    private async ensureAuthenticated(recipientId: string): Promise<void> {
+        if (!this.options.getAuthSigner?.()) return;
+        if (this.authenticatedMailboxes.has(recipientId)) return;
+        await this.authenticate(recipientId);
+    }
+
     /** Publish a prekey bundle for the given recipient. */
     async publishPrekey(recipientId: string, bundle: Uint8Array): Promise<void> {
+        await this.ensureAuthenticated(recipientId);
         const { challengeId, powSolution } = await this.requestChallengeAndSolve(recipientId);
         await this.roundTrip({
             op: 'publish_prekey',
@@ -412,11 +504,13 @@ export class RelayTransport {
      * Publish an opaque discovery blob for `recipientId` (multi-device
      * discovery, MD-8).
      *
-     * The blob is end-to-end-encrypted client output; the relay stores it
-     * blind and never parses it. Like `publishPrekey`, publishing is a write,
-     * so it requires a solved PoW challenge.
+     * The blob is the primary-signed device list. The relay stores it without
+     * parsing it on publish and reads an account's list when a linked device
+     * authenticates. Like `publishPrekey`, publishing is a write: it
+     * authenticates the mailbox first and then requires a solved PoW challenge.
      */
     async publishDiscovery(recipientId: string, blob: Uint8Array): Promise<void> {
+        await this.ensureAuthenticated(recipientId);
         const { challengeId, powSolution } = await this.requestChallengeAndSolve(recipientId);
         await this.roundTrip({
             op: 'publish_discovery',
@@ -490,6 +584,7 @@ export class RelayTransport {
      * owning loop's decrypt — never silently skipped.
      */
     async pickupEnvelope(recipientId: string): Promise<Uint8Array> {
+        await this.ensureAuthenticated(recipientId);
         const resp = await this.roundTrip({
             op: 'pickup_envelope',
             recipient_id: recipientId,
@@ -538,6 +633,7 @@ export class RelayTransport {
             try { this.ws.close(); } catch { /* ignore */ }
             this.ws = null;
         }
+        this.authenticatedMailboxes = new Set<string>();
         if (this.pending) {
             const p = this.pending;
             this.pending = null;
