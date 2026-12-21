@@ -4803,6 +4803,8 @@ dependencies = [
  "clap",
  "futures",
  "libp2p",
+ "libsignal-protocol",
+ "protocol",
  "rand 0.9.4",
  "rusqlite",
  "serde",
