@@ -256,7 +256,7 @@ describe('buildAndPublishLinkedList with no current list', () => {
         expect(mocks.sign_device_list).toHaveBeenCalledTimes(1);
         const [signPrivate, signVersion, packed] = mocks.sign_device_list.mock.calls[0];
         expect(signPrivate).toEqual(PRIMARY_PRIVATE);
-        expect(signVersion).toBe(1);
+        expect(signVersion).toBe(1n);
 
         const entries = decodePackedEntries(packed as Uint8Array);
         expect(entries.map((e) => e.deviceId)).toEqual([0, 1]);
@@ -305,7 +305,7 @@ describe('buildAndPublishLinkedList with a verified current list', () => {
 
         expect(mocks.sign_device_list).toHaveBeenCalledTimes(1);
         const [, signVersion, packed] = mocks.sign_device_list.mock.calls[0];
-        expect(signVersion).toBe(8);
+        expect(signVersion).toBe(8n);
 
         const entries = decodePackedEntries(packed as Uint8Array);
         expect(entries.map((e) => e.deviceId)).toEqual([0, 2, 3]);

@@ -180,7 +180,7 @@ interface DeviceListSignBindings {
     /** Sign a versioned list; returns the on-the-wire blob. */
     sign_device_list(
         primaryPrivateBytes: Uint8Array,
-        version: number,
+        version: bigint,
         packedEntries: Uint8Array,
     ): Uint8Array;
 }
@@ -276,7 +276,7 @@ async function seedOwnDeviceList(
     };
     const signedBytes = deviceListSignWasm.sign_device_list(
         identity.handle.private_bytes(),
-        DEVICE_LIST_INITIAL_VERSION,
+        BigInt(DEVICE_LIST_INITIAL_VERSION),
         packDeviceListEntries([device0]),
     );
     await publishSignedDeviceList(transport, recipientId, signedBytes);

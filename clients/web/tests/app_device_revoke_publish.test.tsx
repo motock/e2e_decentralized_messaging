@@ -65,9 +65,9 @@ vi.mock('../../../core/bindings/wasm/pkg/index.js', () => ({
     publish_bundle_bytes: () => BUNDLE.slice(),
     generate_prekey_bundle: () => BUNDLE.slice(),
     derive_safety_number: () => '00000 00000',
-    sign_device_list: (_priv: Uint8Array, version: number, packed: Uint8Array) => {
+    sign_device_list: (_priv: Uint8Array, version: bigint, packed: Uint8Array) => {
         const out = new Uint8Array(1 + packed.length);
-        out[0] = version;
+        out[0] = Number(version);
         out.set(packed, 1);
         return out;
     },
