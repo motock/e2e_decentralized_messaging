@@ -163,6 +163,18 @@ function sentIndex(op: string, recipientId: string): number {
     );
 }
 
+/**
+ * Waits until App has authenticated its own mailbox. App's identity loads
+ * asynchronously and the transports' signer is null until it does; with no
+ * signer a transport sends no `authenticate` frame. So an `authenticate` frame
+ * on the wire means the identity is loaded and the signer is live.
+ */
+async function waitForAppSignerLive(): Promise<void> {
+    await waitFor(() => {
+        expect(RelayAuthTestWebSocket.sent.some((r) => r.op === 'authenticate')).toBe(true);
+    });
+}
+
 beforeEach(() => {
     keypairs.length = 0;
     propsHolder.group.length = 0;
@@ -209,6 +221,7 @@ describe('App signs its owner-only relay ops with the persisted identity', () =>
             expect(propsHolder.group.length).toBeGreaterThan(0);
         });
         const transport = propsHolder.group[propsHolder.group.length - 1].transport;
+        await waitForAppSignerLive();
 
         // The fake answers NotFound, which the transport rejects with; the
         // assertion is on the frames sent, so the rejection is swallowed.
@@ -231,6 +244,7 @@ describe('App signs its owner-only relay ops with the persisted identity', () =>
             expect(propsHolder.deviceLinking.length).toBeGreaterThan(0);
         });
         const transport = propsHolder.deviceLinking[propsHolder.deviceLinking.length - 1].transport;
+        await waitForAppSignerLive();
 
         const linkId = 'link:' + 'ab'.repeat(32);
         await transport.publishPrekey(linkId, new Uint8Array([1, 2, 3]));
