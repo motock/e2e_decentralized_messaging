@@ -812,6 +812,18 @@ export default function App({ deviceList: deviceListProp }: { deviceList?: Devic
         if (prev && prev !== groupTransport) prev.close();
     }, [groupTransport]);
 
+    // Group sends and prekey lookups go out on a socket that never
+    // authenticates (no signer), so the relay cannot tie a sealed group
+    // envelope to the identity that proved mailbox ownership on the pickup
+    // socket. Same reasoning as the direct path's send socket.
+    const groupSendTransport = React.useMemo(() => new RelayTransport(relayUrl, 'group'), [relayUrl]);
+    const prevGroupSendTransportRef = React.useRef<RelayTransport | null>(null);
+    React.useEffect(() => {
+        const prev = prevGroupSendTransportRef.current;
+        prevGroupSendTransportRef.current = groupSendTransport;
+        if (prev && prev !== groupSendTransport) prev.close();
+    }, [groupSendTransport]);
+
     const handleRelayUrlChange = React.useCallback((url: string) => {
         if (url === '') {
             // Reset: clear the override and fall back to the default resolution.
@@ -922,6 +934,7 @@ export default function App({ deviceList: deviceListProp }: { deviceList?: Devic
                                         selfRecipientId={recipientId ?? undefined}
                                         storageGate={sessionGate}
                                         transport={groupTransport}
+                                        sendTransport={groupSendTransport}
                                     />
                                 )}
                                 {view === 'link' && (

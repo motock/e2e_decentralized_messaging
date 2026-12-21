@@ -200,3 +200,41 @@ describe('App wires the group view a kind-tagged transport', () => {
         expect(frame.kind).toBe('group');
     });
 });
+
+describe('App gives the group view a login-free send transport', () => {
+    /** Open the Group view and return the props App handed GroupConversation. */
+    async function openGroupView() {
+        render(<App />);
+        await waitFor(() => {
+            expect(screen.getByRole('button', { name: 'Group' })).toBeInTheDocument();
+        });
+        fireEvent.click(screen.getByRole('button', { name: 'Group' }));
+        await waitFor(() => {
+            expect(groupPropsHolder.props.length).toBeGreaterThan(0);
+        });
+        return groupPropsHolder.props[groupPropsHolder.props.length - 1];
+    }
+
+    test('the send transport is a different transport from the pickup transport', async () => {
+        const props = await openGroupView();
+
+        expect(props.sendTransport).not.toBe(props.transport);
+    });
+
+    test('the send transport cannot authenticate, because it has no signer', async () => {
+        const props = await openGroupView();
+
+        await expect(props.sendTransport.authenticate('wiring-recipient')).rejects.toThrow(
+            'relay auth: no signer configured',
+        );
+    });
+
+    test('a send on the send transport is tagged kind "group"', async () => {
+        const props = await openGroupView();
+
+        await props.sendTransport.sendEnvelope('wiring-recipient', new Uint8Array([1, 2, 3]));
+
+        const frame = WiringTestWebSocket.sent.find((r) => r.op === 'send_envelope');
+        expect(frame.kind).toBe('group');
+    });
+});
