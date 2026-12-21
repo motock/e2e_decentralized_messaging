@@ -26,10 +26,31 @@ fn threat_model_no_longer_says_sender_is_visible_today() {
 }
 
 #[test]
-fn threat_model_states_groups_are_not_sealed() {
+fn threat_model_states_groups_are_sealed_to_each_recipient_device() {
     let threat_model = normalized(&read_doc(THREAT_MODEL_PATH));
 
-    assert!(threat_model.contains("Group messages are not sealed"));
+    assert!(threat_model.contains("**Group messages are sealed to each recipient device (web client).**"));
+}
+
+#[test]
+fn threat_model_no_longer_says_groups_are_not_sealed() {
+    let threat_model = normalized(&read_doc(THREAT_MODEL_PATH));
+
+    assert!(!threat_model.contains("Group messages are not sealed"));
+}
+
+#[test]
+fn threat_model_states_device_linking_is_not_sealed() {
+    let threat_model = normalized(&read_doc(THREAT_MODEL_PATH));
+
+    assert!(threat_model.contains("**Device-linking messages are not sealed.**"));
+}
+
+#[test]
+fn threat_model_states_a_group_send_links_its_recipient_mailboxes() {
+    let threat_model = normalized(&read_doc(THREAT_MODEL_PATH));
+
+    assert!(threat_model.contains("the relay can link the mailboxes that received it to each other"));
 }
 
 #[test]
