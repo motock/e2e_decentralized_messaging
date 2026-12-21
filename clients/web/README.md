@@ -256,3 +256,7 @@ accepts it. Relays do not forward to each other, so two people can exchange
 messages only if their relay lists share at least one relay. An open direct
 conversation keeps the relays it started with: reload the page after changing
 the list.
+
+Keys published to a relay stay there for up to a day after a client stops using
+it. A sender who lists that relay ahead of the ones the recipient still uses
+delivers there, sees "Sent", and the message is never picked up.
