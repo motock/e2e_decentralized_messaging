@@ -160,9 +160,13 @@ What exists and is tested right now (see the per-crate tests and `docs/threat-mo
 - **Not started:** multi-device history sync (a later epic, per §4) and the Phase 9 hardening
   items (external audit, fuzzing, Tor/mixnet transport).
 
-Everything else in this plan — DHT discovery, relay store-and-forward, group Sender Keys,
-backup export/import — is implemented and covered by the suites; where a capability is still
-future work, this plan says so explicitly (§4, §7, §10) rather than in the present tense.
+Relay store-and-forward, group Sender Keys, and backup export/import are implemented, used by the
+clients, and covered by the suites. DHT discovery and the `libp2p` transport are implemented and
+tested only as library code in `core/transport`: no client uses them. The web and desktop clients
+reach relays over WebSocket and look up a peer's keys on a relay. Each client can be configured
+with up to 8 relays; relays do not forward to each other, so delivery needs a relay that both
+people have configured. Where a capability is still future work, this plan says so explicitly
+(§4, §7, §10) rather than in the present tense.
 
 ---
 

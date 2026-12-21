@@ -241,3 +241,18 @@ hardcoded** — it is resolved at runtime by `getRelayWsUrl()` (in
 Both `RelayTransport` (the real wire-protocol client used by `Conversation.tsx`)
 and the legacy `websocket_transport.ts` resolve the relay URL through this same
 function, so the override applies uniformly.
+
+### Several relays
+
+The **Relay URL** field also accepts several addresses separated by commas (at
+most 8). Every entry must be a valid `ws://` or `wss://` address, or the whole
+list is rejected. A list is stored in `localStorage["relayWsUrls"]` as a JSON
+array and takes precedence over `relayWsUrl`; applying a single address removes
+the stored list.
+
+With several relays the client publishes its keys to every relay it can reach,
+picks up mail from each of them, and hands each message to the first relay that
+accepts it. Relays do not forward to each other, so two people can exchange
+messages only if their relay lists share at least one relay. An open direct
+conversation keeps the relays it started with: reload the page after changing
+the list.

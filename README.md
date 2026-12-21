@@ -11,6 +11,14 @@ addressed per recipient device, so a member's linked devices receive them too, n
 primary (see `spec/v0.md` §7.2). See `PLAN.md` for the full design rationale and
 `docs/threat-model.md` for the adversary model.
 
+**How the clients connect today.** The web and desktop clients do not use the `libp2p` transport
+or the DHT: `core/transport` holds that code and its tests, but no client calls it. Each client
+talks to one or more relays over WebSocket and finds a peer's keys by asking a relay. A client can
+be given up to 8 relay addresses. It publishes its keys to every relay it can reach, picks up mail
+from each of them, and hands each message to the first relay that accepts it. Relays do not forward
+to each other, so two people can exchange messages only if their relay lists share at least one
+relay. There is no relay directory: each person chooses relay addresses and shares them directly.
+
 ```
 ┌─────────────────────────────────────────────────────────────┐
 │  UI layer (per platform — thin)                              │
