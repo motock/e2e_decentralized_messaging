@@ -113,6 +113,9 @@ mod discovery;
 mod authenticate_op;
 #[path = "ws_test_listener.rs"]
 mod test_listener;
+// `WsRelayClient::authenticate` (RELAY-AUTH-4), kept out of this file to stay under the line cap.
+#[path = "ws_client_auth.rs"]
+mod client_auth;
 pub use crate::mailbox_auth::ConnectionAuth;
 #[doc(hidden)]
 pub use test_listener::start_ws_listener_for_test_with_state;
