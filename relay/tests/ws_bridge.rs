@@ -13,13 +13,79 @@
 //! - Browser client must fail closed (return an error, not silently drop) if the relay
 //!   connection is unavailable at send time.
 
+use std::time::Duration;
+
 use futures::{SinkExt, StreamExt};
-use relay::ws;
+use libsignal_protocol::IdentityKeyPair;
+use protocol::relay_auth::sign_relay_auth;
+use rand::TryRngCore;
+use relay::store::{Mailbox, DEFAULT_MAX_ENVELOPES_PER_RECIPIENT};
+use relay::ws::{self, WsState};
 use serde_json::Value;
 use tokio_tungstenite::connect_async;
 use tokio_tungstenite::tungstenite::Message;
 
 // ── helpers ──────────────────────────────────────────────────────────────────
+
+/// A listener with owner-only ops gated on authentication (enforcement on).
+async fn start_enforcing_listener(rate_limit_per_minute: u32) -> ws::WsListenerHandle {
+    let mut state = WsState::new_with(
+        Mailbox::new(DEFAULT_MAX_ENVELOPES_PER_RECIPIENT),
+        rate_limit_per_minute,
+        Duration::from_secs(60),
+    );
+    state.enforce_mailbox_auth = true;
+    ws::start_ws_listener_for_test_with_state(state).await
+}
+
+/// A new owner key and its mailbox id (the base64 of the serialized identity key).
+fn fresh_mailbox() -> (IdentityKeyPair, String) {
+    let key = IdentityKeyPair::generate(&mut rand::rngs::OsRng.unwrap_err());
+    let id = ws::b64_encode(&key.identity_key().serialize());
+    (key, id)
+}
+
+/// Request a challenge for `recipient_id`, sign it with `key` and assert the relay
+/// authorises the connection for that mailbox.
+async fn authenticate(
+    stream: &mut tokio_tungstenite::WebSocketStream<
+        tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>,
+    >,
+    recipient_id: &str,
+    key: &IdentityKeyPair,
+) {
+    let resp = ws_round_trip(
+        stream,
+        serde_json::json!({"op": "challenge", "recipient_id": recipient_id}),
+    )
+    .await;
+    assert_eq!(resp["ok"], true, "challenge request must succeed: {resp}");
+    let challenge_id = resp["challenge_id"].as_str().expect("challenge_id field");
+
+    // Wire format: context_len(2 BE) || context || nonce(16) || difficulty(4 BE)
+    let wire = ws::b64_decode(resp["challenge"].as_str().expect("challenge field"))
+        .expect("challenge wire decode");
+    let context_len = u16::from_be_bytes([wire[0], wire[1]]) as usize;
+    let nonce = &wire[2 + context_len..2 + context_len + 16];
+    let signature = sign_relay_auth(key, recipient_id, nonce).expect("sign must succeed");
+
+    let resp = ws_round_trip(
+        stream,
+        serde_json::json!({
+            "op": "authenticate",
+            "recipient_id": recipient_id,
+            "challenge_id": challenge_id,
+            "owner_key": ws::b64_encode(&key.identity_key().serialize()),
+            "signature": ws::b64_encode(&signature),
+        }),
+    )
+    .await;
+    assert_eq!(
+        resp,
+        serde_json::json!({"ok": true}),
+        "authenticate must succeed: {resp}"
+    );
+}
 
 /// Connect to the WS listener and return the stream.
 async fn ws_connect(
@@ -139,12 +205,15 @@ fn check_pow(preimage: &[u8], suffix: &[u8], difficulty: u32) -> bool {
 /// End-to-end: publish a prekey bundle over WS, then look it up.
 #[tokio::test]
 async fn ws_publish_and_lookup_prekey_bundle() {
-    let handle = ws::start_ws_listener_for_test(60).await;
+    let handle = start_enforcing_listener(60).await;
     let mut stream = ws_connect(handle.addr).await;
 
-    let recipient_id = "alice-test-id";
+    let (key, mailbox) = fresh_mailbox();
+    let recipient_id = mailbox.as_str();
     let bundle = vec![0xAAu8; 256];
     let bundle_b64 = ws::b64_encode(&bundle);
+
+    authenticate(&mut stream, recipient_id, &key).await;
 
     // Solve PoW
     let (challenge_id, pow_solution) = solve_challenge(&mut stream, recipient_id).await;
@@ -191,10 +260,11 @@ async fn ws_publish_and_lookup_prekey_bundle() {
 /// End-to-end: send a Sealed Sender envelope over WS, then pick it up.
 #[tokio::test]
 async fn ws_send_and_pickup_sealed_sender_envelope() {
-    let handle = ws::start_ws_listener_for_test(60).await;
+    let handle = start_enforcing_listener(60).await;
     let mut stream = ws_connect(handle.addr).await;
 
-    let recipient_id = "bob-test-id";
+    let (key, mailbox) = fresh_mailbox();
+    let recipient_id = mailbox.as_str();
     let envelope = vec![0xBBu8; 512];
     let envelope_b64 = ws::b64_encode(&envelope);
 
@@ -213,6 +283,7 @@ async fn ws_send_and_pickup_sealed_sender_envelope() {
     assert_eq!(resp["ok"], true, "send_envelope must succeed: {resp}");
 
     // Pickup envelope
+    authenticate(&mut stream, recipient_id, &key).await;
     let req = serde_json::json!({
         "op": "pickup_envelope",
         "recipient_id": recipient_id,
@@ -232,12 +303,15 @@ async fn ws_send_and_pickup_sealed_sender_envelope() {
 /// Relay must reject a publish_prekey with an invalid/bogus PoW solution.
 #[tokio::test]
 async fn ws_rejects_publish_prekey_with_bogus_pow() {
-    let handle = ws::start_ws_listener_for_test(60).await;
+    let handle = start_enforcing_listener(60).await;
     let mut stream = ws_connect(handle.addr).await;
 
-    let recipient_id = "charlie-test-id";
+    let (key, mailbox) = fresh_mailbox();
+    let recipient_id = mailbox.as_str();
     let bundle = vec![0xCCu8; 128];
     let bundle_b64 = ws::b64_encode(&bundle);
+
+    authenticate(&mut stream, recipient_id, &key).await;
 
     // Request a challenge so we have a valid challenge_id, but submit a bogus solution
     let req = serde_json::json!({
@@ -268,7 +342,7 @@ async fn ws_rejects_publish_prekey_with_bogus_pow() {
 /// Relay must reject a send_envelope with no PoW at all (missing challenge_id).
 #[tokio::test]
 async fn ws_rejects_send_envelope_with_missing_pow() {
-    let handle = ws::start_ws_listener_for_test(60).await;
+    let handle = start_enforcing_listener(60).await;
     let mut stream = ws_connect(handle.addr).await;
 
     let recipient_id = "dave-test-id";
@@ -301,7 +375,7 @@ async fn ws_rejects_send_envelope_with_missing_pow() {
 #[tokio::test]
 async fn ws_rejects_requests_exceeding_rate_limit() {
     // Very low rate limit: 2 per minute
-    let handle = ws::start_ws_listener_for_test(2).await;
+    let handle = start_enforcing_listener(2).await;
     let mut stream = ws_connect(handle.addr).await;
 
     let recipient_id = "eve-test-id";
@@ -337,12 +411,14 @@ async fn ws_rejects_requests_exceeding_rate_limit() {
 /// Relay must return NotFound (not crash) when picking up a non-existent envelope.
 #[tokio::test]
 async fn ws_pickup_nonexistent_envelope_returns_not_found() {
-    let handle = ws::start_ws_listener_for_test(60).await;
+    let handle = start_enforcing_listener(60).await;
     let mut stream = ws_connect(handle.addr).await;
 
+    let (key, mailbox) = fresh_mailbox();
+    authenticate(&mut stream, &mailbox, &key).await;
     let req = serde_json::json!({
         "op": "pickup_envelope",
-        "recipient_id": "nonexistent-recipient",
+        "recipient_id": mailbox,
     });
     let resp = ws_round_trip(&mut stream, req).await;
     assert_eq!(resp["ok"], false, "pickup of nonexistent must fail");
@@ -358,13 +434,19 @@ async fn ws_pickup_nonexistent_envelope_returns_not_found() {
 /// The WsRelayClient can publish and look up a prekey bundle end-to-end.
 #[tokio::test]
 async fn ws_client_publish_and_lookup_prekey() {
-    let handle = ws::start_ws_listener_for_test(60).await;
+    let handle = start_enforcing_listener(60).await;
     let mut client = ws::WsRelayClient::connect(handle.addr)
         .await
         .expect("client must connect");
 
-    let recipient_id = "alice-client-test";
+    let (key, mailbox) = fresh_mailbox();
+    let recipient_id = mailbox.as_str();
     let bundle = vec![0x11u8; 256];
+
+    client
+        .authenticate(recipient_id, &key)
+        .await
+        .expect("authenticate must succeed");
 
     // Publish
     client
@@ -386,12 +468,13 @@ async fn ws_client_publish_and_lookup_prekey() {
 /// The WsRelayClient can send and pick up a Sealed Sender envelope end-to-end.
 #[tokio::test]
 async fn ws_client_send_and_pickup_envelope() {
-    let handle = ws::start_ws_listener_for_test(60).await;
+    let handle = start_enforcing_listener(60).await;
     let mut client = ws::WsRelayClient::connect(handle.addr)
         .await
         .expect("client must connect");
 
-    let recipient_id = "bob-client-test";
+    let (key, mailbox) = fresh_mailbox();
+    let recipient_id = mailbox.as_str();
     let envelope = vec![0x22u8; 512];
 
     // Send
@@ -401,6 +484,10 @@ async fn ws_client_send_and_pickup_envelope() {
         .expect("send must succeed");
 
     // Pickup
+    client
+        .authenticate(recipient_id, &key)
+        .await
+        .expect("authenticate must succeed");
     let fetched = client
         .pickup_envelope(recipient_id)
         .await
@@ -481,7 +568,7 @@ async fn ws_client_fails_closed_when_connection_drops() {
 /// Relay must reject binary frames (text-only JSON protocol).
 #[tokio::test]
 async fn ws_rejects_binary_frames() {
-    let handle = ws::start_ws_listener_for_test(60).await;
+    let handle = start_enforcing_listener(60).await;
     let mut stream = ws_connect(handle.addr).await;
 
     stream
@@ -507,7 +594,7 @@ async fn ws_rejects_binary_frames() {
 /// Relay must reject malformed JSON requests.
 #[tokio::test]
 async fn ws_rejects_malformed_json() {
-    let handle = ws::start_ws_listener_for_test(60).await;
+    let handle = start_enforcing_listener(60).await;
     let mut stream = ws_connect(handle.addr).await;
 
     stream
