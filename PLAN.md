@@ -16,7 +16,7 @@ decentralized transport we control**, rather than adopting a federated protocol'
 |---|---|---|
 | Topology | **Hybrid P2P + blind relays** | DHT peer discovery + swappable store-and-forward relays for offline delivery. No server owns identity; relays can't read content. |
 | Platforms | **All platforms, shared Rust core** | `libsignal` is Rust. One audited crypto core, thin native UI per platform. Maximum code reuse + one place to audit. |
-| Group crypto | **Signal Sender Keys** | Signal's own group mechanism over the Double Ratchet; ships in `libsignal`; most faithful to "use Signal Protocol". |
+| Group crypto | **Sender-Keys-style scheme, project-specific** | Modelled on Signal's Sender Keys idea; not libsignal's implementation, which this project does not use for groups (see Layer responsibilities). |
 
 ### Non-goals (v1)
 - Phone-number-based identity (we use self-sovereign keys instead — a deliberate decentralization win).
@@ -41,7 +41,7 @@ decentralized transport we control**, rather than adopting a federated protocol'
 │  │ (libsignal)  │ │ Session mgmt  │ │ (SQLCipher)          │ │
 │  │ X3DH/PQXDH   │ │ wire format   │ │ keys, sessions, msgs │ │
 │  │ Double Ratchet│ │ (protobuf)    │ │ encrypted at rest    │ │
-│  │ Sender Keys  │ └───────────────┘ └──────────────────────┘ │
+│  │ Groups (own) │ └───────────────┘ └──────────────────────┘ │
 │  │ Sealed Sender│ ┌─────────────────────────────────────────┐│
 │  └──────────────┘ │ Transport (libp2p)                      ││
 │                   │ Noise · QUIC/TCP · Kademlia DHT ·        ││
@@ -56,9 +56,9 @@ decentralized transport we control**, rather than adopting a federated protocol'
 ```
 
 ### Layer responsibilities
-- **Crypto** — `libsignal` used as-is. X3DH (or **PQXDH**, post-quantum, if available in the pinned
-  version) for async session setup; Double Ratchet for 1:1 forward secrecy; Sender Keys for groups;
-  a **sealed 1:1 envelope** so relays can't see who sent a 1:1 message (group and device-linking messages are not sealed; the residual exposure is in `docs/threat-model.md` §4.5). We do **not** roll our own crypto.
+- **Crypto** — `libsignal` is used as-is for 1:1 session setup and the Double Ratchet: X3DH (or **PQXDH**, post-quantum, if available in the pinned
+  version) for async session setup; Double Ratchet for 1:1 forward secrecy; groups use the project's own Sender-Keys-style scheme;
+  a **sealed 1:1 envelope** so relays can't see who sent a 1:1 message (group and device-linking messages are not sealed; the residual exposure is in `docs/threat-model.md` §4.5). 1:1 session setup (X3DH/PQXDH) and the Double Ratchet come from `libsignal`, not from this project. The sealed 1:1 envelope layer (`core/crypto/src/sealed_envelope.rs`, `spec/v0.md` section 5) is a project-specific composition of standard primitives (X25519, HKDF-SHA256, ChaCha20-Poly1305) from maintained crates. Group encryption (`core/protocol/src/group.rs`) is also project-specific (HKDF-SHA256 chain ratchet, AES-256-GCM, per-member key sealing), modelled on the Sender Keys idea but not libsignal's Sender Keys implementation. Neither project-specific layer has had an external audit yet; both are in scope for the Phase 9 audit.
 - **Protocol** — session lifecycle, prekey management, message envelopes. Wire format is **Protocol
   Buffers** with an explicit, versioned, published spec so third-party clients can interoperate.
 - **Storage** — encrypted local store via SQLCipher (`rusqlite`). Holds identity/session/prekey state
@@ -200,7 +200,7 @@ Recommended first vertical slice to de-risk: **Phases 1 → 5 for 1:1 messaging 
 - **Audit logging** (relay/node side): connection/abuse events with identifiers and outcomes only — never
   payloads or content.
 - **Post-quantum:** prefer PQXDH where the pinned `libsignal` supports it.
-- **Don't reinvent crypto:** `libsignal` is used unmodified; any deviation requires security-engineer sign-off.
+- **Don't reinvent crypto:** `libsignal` is used unmodified for 1:1 session setup and the Double Ratchet. The sealed 1:1 envelope and group encryption are project-specific compositions of standard primitives; they are unaudited, and any change to them requires security-engineer sign-off.
 
 ---
 
