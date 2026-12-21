@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { RelayTransport } from './relay_transport';
+import { connectRelays, splitRelayList, type RelayOps } from './multi_relay_transport';
 import { relayAuthSignerFor } from './relay_auth';
 import { publishPrekeyForIdentity, type PersistedIdentity } from './identity';
 import type { StorageGate } from './storage';
@@ -87,7 +87,7 @@ export function useRelayConnection(
         setReceiverSession(null);
         let cancelled = false;
         let timer: ReturnType<typeof setTimeout> | null = null;
-        let transport: RelayTransport | null = null;
+        let transport: RelayOps | null = null;
         let attemptIdx = 0;
 
         const scheduleNext = (delay: number) => {
@@ -99,7 +99,7 @@ export function useRelayConnection(
         const tick = async () => {
             if (cancelled) return;
             if (!transport) {
-                transport = new RelayTransport(relayUrl, undefined, {
+                transport = connectRelays(splitRelayList(relayUrl), undefined, {
                     getAuthSigner: () => relayAuthSignerFor(identity.handle),
                 });
             }
