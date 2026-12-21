@@ -111,6 +111,8 @@ mod discovery;
 // it reads the private challenge map and stores without widening them.
 #[path = "ws_authenticate.rs"]
 mod authenticate_op;
+#[path = "ws_discovery_freshness.rs"]
+mod discovery_freshness;
 #[path = "ws_test_listener.rs"]
 mod test_listener;
 // `WsRelayClient::authenticate` (RELAY-AUTH-4), kept out of this file to stay under the line cap.
@@ -783,9 +785,9 @@ pub async fn handle_request_on_connection(
                 );
                 return WsResponse::err(format!("PowFailed: {e}"));
             }
-            // 3. Decode the blob. The relay stores it without parsing it here;
-            // `authenticate` later parses an account's stored device list to bind a
-            // linked-device mailbox.
+            // 3. Decode the blob. It is opaque to the store: the rollback guard below parses
+            // it only against a stored verified list, and `authenticate` later parses an
+            // account's stored device list to bind a linked-device mailbox.
             let discovery_bytes = match b64_decode(&discovery) {
                 Ok(b) => b,
                 Err(e) => return WsResponse::err(format!("InvalidBase64: {e}")),
@@ -798,6 +800,11 @@ pub async fn handle_request_on_connection(
                     "ws: discovery blob too large on publish_discovery"
                 );
                 return WsResponse::err("DiscoveryTooLarge");
+            }
+            if let Some(refusal) =
+                discovery_freshness::refuse_if_rollback(state, &recipient_id, &discovery_bytes)
+            {
+                return refusal;
             }
             // 5. Store (last write wins).
             if let Err(e) = discovery::store_blob(&state.prekeys, &recipient_id, discovery_bytes) {
