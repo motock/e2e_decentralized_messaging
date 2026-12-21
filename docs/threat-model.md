@@ -44,7 +44,8 @@ What we are protecting, in priority order:
 Out of scope for v1 (acknowledged, not designed against): an adversary who can compel or
 backdoor the `libsignal` library itself, and a fully active global adversary capable of
 real-time traffic confirmation attacks across the entire relay/DHT network (mitigations for
-the latter — padding, mixnet/Tor transport — are tracked as Phase 9 hardening per `PLAN.md` §7
+the latter — padding of group and device-linking messages (sealed 1:1 messages are already padded
+to 256-byte blocks), mixnet/Tor transport — are tracked as Phase 9 hardening per `PLAN.md` §7
 and §10, not v1).
 
 ---
@@ -239,8 +240,8 @@ path.
   invite (QR/link) rather than depending solely on DHT-mediated discovery.
 - **Residual risk / open item**: Sybil-driven query-pattern surveillance of the DHT is a
   metadata leak the current design does not fully close; tracked under "Metadata via DHT
-  participation" in `PLAN.md` §10 (Sealed Sender, padding, optional Tor transport are Phase 9
-  mitigations, not v1).
+  participation" in `PLAN.md` §10 (Sealed Sender, padding of group and device-linking messages,
+  optional Tor transport are Phase 9 mitigations, not v1; 1:1 sealed messages are already padded).
 
 ### 5.3 Lost or stolen device
 
