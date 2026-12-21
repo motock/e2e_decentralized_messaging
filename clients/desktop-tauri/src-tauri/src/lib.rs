@@ -13,6 +13,7 @@ mod identity_store;
 pub mod own_mailbox;
 pub mod relay_client;
 pub mod relay_config;
+pub mod relay_pool;
 pub mod ui;
 pub mod verify;
 
