@@ -21,6 +21,9 @@
 //! shorten. Modelled on relay/tests/store_expiry_systemtime.rs.
 
 use futures::{SinkExt, StreamExt};
+use libsignal_protocol::IdentityKeyPair;
+use protocol::relay_auth::sign_relay_auth;
+use rand::TryRngCore;
 use relay::ws;
 use serde_json::Value;
 use std::time::Duration;
@@ -145,6 +148,105 @@ async fn pickup_envelope(stream: &mut WsStream, recipient_id: &str, kind: Option
     ws_round_trip(stream, req).await
 }
 
+/// A listener with owner-only ops gated on authentication (enforcement on) and a
+/// shortened envelope TTL, so expiry is observable over the wire.
+async fn start_enforcing_listener_with_ttl(envelope_ttl: Duration) -> ws::WsListenerHandle {
+    let mut state = ws::WsState::new_with(
+        relay::store::Mailbox::new(relay::store::DEFAULT_MAX_ENVELOPES_PER_RECIPIENT),
+        60,
+        envelope_ttl,
+    );
+    state.envelope_ttl = envelope_ttl;
+    state.enforce_mailbox_auth = true;
+    ws::start_ws_listener_for_test_with_state(state).await
+}
+
+/// A new owner key and its mailbox id (the base64 of the serialized identity key).
+fn fresh_mailbox() -> (IdentityKeyPair, String) {
+    let key = IdentityKeyPair::generate(&mut rand::rngs::OsRng.unwrap_err());
+    let id = ws::b64_encode(&key.identity_key().serialize());
+    (key, id)
+}
+
+/// Request a challenge for `recipient_id` over the wire, sign it with `key` and
+/// assert the relay authorises this connection for that mailbox.
+async fn authenticate(stream: &mut WsStream, recipient_id: &str, key: &IdentityKeyPair) {
+    let req = serde_json::json!({ "op": "challenge", "recipient_id": recipient_id });
+    let resp = ws_round_trip(stream, req).await;
+    assert_eq!(resp["ok"], true, "challenge request must succeed: {resp}");
+    let challenge_id = resp["challenge_id"].as_str().expect("challenge_id field");
+
+    // Wire format: context_len(2 BE) || context || nonce(16) || difficulty(4 BE)
+    let wire = ws::b64_decode(resp["challenge"].as_str().expect("challenge field"))
+        .expect("challenge wire decode");
+    let context_len = u16::from_be_bytes([wire[0], wire[1]]) as usize;
+    let nonce = &wire[2 + context_len..2 + context_len + 16];
+    let signature = sign_relay_auth(key, recipient_id, nonce).expect("sign must succeed");
+
+    let req = serde_json::json!({
+        "op": "authenticate",
+        "recipient_id": recipient_id,
+        "challenge_id": challenge_id,
+        "owner_key": ws::b64_encode(&key.identity_key().serialize()),
+        "signature": ws::b64_encode(&signature),
+    });
+    let resp = ws_round_trip(stream, req).await;
+    assert_eq!(
+        resp,
+        serde_json::json!({"ok": true}),
+        "authenticate must succeed: {resp}"
+    );
+}
+
+/// Authenticate `auth` for `recipient_id` through `handle_request_on_connection`,
+/// the in-process counterpart of [`authenticate`] for tests that drive the handler
+/// directly against a fault-injected store.
+async fn authenticate_connection(
+    state: &std::sync::Arc<ws::WsState>,
+    auth: &mut ws::ConnectionAuth,
+    recipient_id: &str,
+    key: &IdentityKeyPair,
+) {
+    let resp = ws::handle_request_on_connection(
+        ws::WsRequest::Challenge {
+            recipient_id: recipient_id.to_string(),
+        },
+        state,
+        auth,
+    )
+    .await;
+    let (challenge_id, challenge) = match resp {
+        ws::WsResponse::Ok {
+            challenge: Some(challenge),
+            challenge_id: Some(challenge_id),
+            ..
+        } => (challenge_id, challenge),
+        other => panic!("challenge request must succeed, got {other:?}"),
+    };
+
+    // Wire format: context_len(2 BE) || context || nonce(16) || difficulty(4 BE)
+    let wire = ws::b64_decode(&challenge).expect("challenge wire decode");
+    let context_len = u16::from_be_bytes([wire[0], wire[1]]) as usize;
+    let nonce = &wire[2 + context_len..2 + context_len + 16];
+    let signature = sign_relay_auth(key, recipient_id, nonce).expect("sign must succeed");
+
+    let resp = ws::handle_request_on_connection(
+        ws::WsRequest::Authenticate {
+            recipient_id: recipient_id.to_string(),
+            challenge_id,
+            owner_key: ws::b64_encode(&key.identity_key().serialize()),
+            signature: ws::b64_encode(&signature),
+        },
+        state,
+        auth,
+    )
+    .await;
+    match resp {
+        ws::WsResponse::Ok { ok: true, .. } => {}
+        other => panic!("authenticate must succeed, got {other:?}"),
+    }
+}
+
 // ── tests ────────────────────────────────────────────────────────────────────
 
 /// FIX 2: a foreign-kind envelope is NOT retained past its original expiry.
@@ -154,10 +256,12 @@ async fn pickup_envelope(stream: &mut WsStream, recipient_id: &str, kind: Option
 /// no pickup of any kind returns it.
 #[tokio::test]
 async fn foreign_kind_envelope_is_not_retained_past_its_original_expiry() {
-    let handle = ws::start_ws_listener_for_test_with_ttl(60, Duration::from_millis(50)).await;
+    let handle = start_enforcing_listener_with_ttl(Duration::from_millis(50)).await;
     let mut stream = ws_connect(handle.addr).await;
 
-    let recipient_id = "ttl-foreign";
+    let (owner, owned_id) = fresh_mailbox();
+    let recipient_id = owned_id.as_str();
+    authenticate(&mut stream, recipient_id, &owner).await;
     let envelope = vec![0x66u8; 16];
 
     // The group loop sends; the direct loop polls (foreign kind).
@@ -204,10 +308,12 @@ async fn foreign_kind_envelope_is_not_retained_past_its_original_expiry() {
 /// (delivered to the owning loop) instead of colliding with a stale entry.
 #[tokio::test]
 async fn kind_map_entries_are_pruned_after_expiry() {
-    let handle = ws::start_ws_listener_for_test_with_ttl(60, Duration::from_millis(50)).await;
+    let handle = start_enforcing_listener_with_ttl(Duration::from_millis(50)).await;
     let mut stream = ws_connect(handle.addr).await;
 
-    let recipient_id = "ttl-prune";
+    let (owner, owned_id) = fresh_mailbox();
+    let recipient_id = owned_id.as_str();
+    authenticate(&mut stream, recipient_id, &owner).await;
     let envelope = vec![0x77u8; 16];
 
     let resp = send_envelope(&mut stream, recipient_id, &envelope, Some("group")).await;
@@ -281,7 +387,8 @@ async fn requeue_store_error_response_is_generic_and_leak_free() {
     std::fs::create_dir_all(&dir).expect("create temp dir");
     let path = dir.join("relay-store.db");
     let mailbox = Mailbox::open(&path, 8).expect("open a file-backed mailbox");
-    let recipient_id = "requeue-io-recipient";
+    let (owner, owned_id) = fresh_mailbox();
+    let recipient_id = owned_id.as_str();
 
     // Queue a group envelope for the recipient while the store is healthy.
     let envelope = vec![0xE1u8; 24];
@@ -290,7 +397,11 @@ async fn requeue_store_error_response_is_generic_and_leak_free() {
         .expect("enqueue must succeed on a healthy store");
     // And tag it, exactly as the send arm would, so the pickup takes the
     // foreign-kind re-queue path rather than the untagged fall-through.
-    let state = Arc::new(WsState::new_with(mailbox, 60, DEFAULT_TTL));
+    let mut s = WsState::new_with(mailbox, 60, DEFAULT_TTL);
+    s.enforce_mailbox_auth = true;
+    let state = Arc::new(s);
+    let mut auth = ws::ConnectionAuth::new();
+    authenticate_connection(&state, &mut auth, recipient_id, &owner).await;
     {
         let mut kinds = state.envelope_kinds.lock().await;
         kinds.insert(
@@ -309,24 +420,26 @@ async fn requeue_store_error_response_is_generic_and_leak_free() {
     // distinctive so the assertion below matches the injected fault itself.
     {
         let conn = rusqlite::Connection::open(&path).expect("raw sqlite open");
-        conn.execute_batch(
+        let trigger = format!(
             "CREATE TRIGGER requeue_fault BEFORE INSERT ON envelopes
-             WHEN NEW.recipient_id = 'requeue-io-recipient'
+             WHEN NEW.recipient_id = '{recipient_id}'
              BEGIN
                SELECT RAISE(ABORT, 'injected re-queue failure');
-             END;",
-        )
-        .expect("create the fault trigger");
+             END;"
+        );
+        conn.execute_batch(&trigger)
+            .expect("create the fault trigger");
     }
 
     // The DIRECT loop polls: the group-tagged envelope is foreign, so the
     // handler re-queues it — and that enqueue now fails.
-    let resp = ws::handle_request(
+    let resp = ws::handle_request_on_connection(
         WsRequest::PickupEnvelope {
             recipient_id: recipient_id.to_string(),
             kind: Some("direct".to_string()),
         },
         &state,
+        &mut auth,
     )
     .await;
 
@@ -339,7 +452,7 @@ async fn requeue_store_error_response_is_generic_and_leak_free() {
         "the re-queue store failure must use the generic body"
     );
     assert!(
-        !body.contains("sqlite") && !body.contains("/tmp/") && !body.contains("requeue-io"),
+        !body.contains("sqlite") && !body.contains("/tmp/") && !body.contains(&recipient_id[..12]),
         "the wire body must not carry Io detail: {body}"
     );
     // The fault must actually have fired on the re-queue insert: the row was
@@ -347,12 +460,13 @@ async fn requeue_store_error_response_is_generic_and_leak_free() {
     // nothing — the envelope was NOT silently re-queued (and, with the
     // trigger commented out, this test fails with a delivered envelope
     // instead).
-    let resp = ws::handle_request(
+    let resp = ws::handle_request_on_connection(
         WsRequest::PickupEnvelope {
             recipient_id: recipient_id.to_string(),
             kind: Some("direct".to_string()),
         },
         &state,
+        &mut auth,
     )
     .await;
     match resp {

@@ -13,8 +13,13 @@
 //! - A missing kind falls through (is still delivered), it is not skipped.
 
 use futures::{SinkExt, StreamExt};
-use relay::ws;
+use libsignal_protocol::IdentityKeyPair;
+use protocol::relay_auth::sign_relay_auth;
+use rand::TryRngCore;
+use relay::store::{Mailbox, DEFAULT_MAX_ENVELOPES_PER_RECIPIENT};
+use relay::ws::{self, WsState};
 use serde_json::Value;
+use std::time::Duration;
 use tokio_tungstenite::connect_async;
 use tokio_tungstenite::tungstenite::Message;
 
@@ -141,16 +146,66 @@ fn envelope_bytes(resp: &Value) -> Vec<u8> {
     ws::b64_decode(resp["envelope"].as_str().expect("envelope field")).expect("envelope decode")
 }
 
+/// A listener with owner-only ops gated on authentication (enforcement on).
+async fn start_enforcing_listener(rate_limit_per_minute: u32) -> ws::WsListenerHandle {
+    let mut state = WsState::new_with(
+        Mailbox::new(DEFAULT_MAX_ENVELOPES_PER_RECIPIENT),
+        rate_limit_per_minute,
+        Duration::from_secs(60),
+    );
+    state.enforce_mailbox_auth = true;
+    ws::start_ws_listener_for_test_with_state(state).await
+}
+
+/// A new owner key and its mailbox id (the base64 of the serialized identity key).
+fn fresh_mailbox() -> (IdentityKeyPair, String) {
+    let key = IdentityKeyPair::generate(&mut rand::rngs::OsRng.unwrap_err());
+    let id = ws::b64_encode(&key.identity_key().serialize());
+    (key, id)
+}
+
+/// Request a challenge for `recipient_id`, sign it with `key` and assert the relay
+/// authorises this connection for that mailbox.
+async fn authenticate(stream: &mut WsStream, recipient_id: &str, key: &IdentityKeyPair) {
+    let req = serde_json::json!({ "op": "challenge", "recipient_id": recipient_id });
+    let resp = ws_round_trip(stream, req).await;
+    assert_eq!(resp["ok"], true, "challenge request must succeed: {resp}");
+    let challenge_id = resp["challenge_id"].as_str().expect("challenge_id field");
+
+    // Wire format: context_len(2 BE) || context || nonce(16) || difficulty(4 BE)
+    let wire = ws::b64_decode(resp["challenge"].as_str().expect("challenge field"))
+        .expect("challenge wire decode");
+    let context_len = u16::from_be_bytes([wire[0], wire[1]]) as usize;
+    let nonce = &wire[2 + context_len..2 + context_len + 16];
+    let signature = sign_relay_auth(key, recipient_id, nonce).expect("sign must succeed");
+
+    let req = serde_json::json!({
+        "op": "authenticate",
+        "recipient_id": recipient_id,
+        "challenge_id": challenge_id,
+        "owner_key": ws::b64_encode(&key.identity_key().serialize()),
+        "signature": ws::b64_encode(&signature),
+    });
+    let resp = ws_round_trip(stream, req).await;
+    assert_eq!(
+        resp,
+        serde_json::json!({"ok": true}),
+        "authenticate must succeed: {resp}"
+    );
+}
+
 // ── tests ────────────────────────────────────────────────────────────────────
 
 /// The kind is a sibling field on the op: `pickup_envelope` returns the kind
 /// that was supplied to `send_envelope`.
 #[tokio::test]
 async fn send_envelope_carries_kind_and_pickup_returns_it() {
-    let handle = ws::start_ws_listener_for_test(60).await;
+    let handle = start_enforcing_listener(60).await;
     let mut stream = ws_connect(handle.addr).await;
 
-    let recipient_id = "kind-roundtrip";
+    let (owner, owned_id) = fresh_mailbox();
+    let recipient_id = owned_id.as_str();
+    authenticate(&mut stream, recipient_id, &owner).await;
     let envelope = vec![0x11u8, 0x22, 0x33, 0x44];
 
     let resp = send_envelope(&mut stream, recipient_id, &envelope, Some("group")).await;
@@ -173,10 +228,12 @@ async fn send_envelope_carries_kind_and_pickup_returns_it() {
 /// owning loop still receives it afterwards.
 #[tokio::test]
 async fn pickup_with_foreign_kind_does_not_destroy_the_envelope() {
-    let handle = ws::start_ws_listener_for_test(60).await;
+    let handle = start_enforcing_listener(60).await;
     let mut stream = ws_connect(handle.addr).await;
 
-    let recipient_id = "kind-foreign";
+    let (owner, owned_id) = fresh_mailbox();
+    let recipient_id = owned_id.as_str();
+    authenticate(&mut stream, recipient_id, &owner).await;
     let envelope = vec![0xAAu8; 32];
 
     let resp = send_envelope(&mut stream, recipient_id, &envelope, Some("group")).await;
@@ -211,10 +268,12 @@ async fn pickup_with_foreign_kind_does_not_destroy_the_envelope() {
 /// bytes that were sent, with no wrapper or tag prepended/appended.
 #[tokio::test]
 async fn envelope_bytes_are_not_wrapped_by_the_kind() {
-    let handle = ws::start_ws_listener_for_test(60).await;
+    let handle = start_enforcing_listener(60).await;
     let mut stream = ws_connect(handle.addr).await;
 
-    let recipient_id = "kind-bytes";
+    let (owner, owned_id) = fresh_mailbox();
+    let recipient_id = owned_id.as_str();
+    authenticate(&mut stream, recipient_id, &owner).await;
     let envelope: Vec<u8> = (0u8..64).collect();
 
     let resp = send_envelope(&mut stream, recipient_id, &envelope, Some("direct")).await;
@@ -233,10 +292,12 @@ async fn envelope_bytes_are_not_wrapped_by_the_kind() {
 /// still delivered, and a pickup without a kind still returns it.
 #[tokio::test]
 async fn missing_kind_falls_through_and_is_still_delivered() {
-    let handle = ws::start_ws_listener_for_test(60).await;
+    let handle = start_enforcing_listener(60).await;
     let mut stream = ws_connect(handle.addr).await;
 
-    let recipient_id = "kind-missing";
+    let (owner, owned_id) = fresh_mailbox();
+    let recipient_id = owned_id.as_str();
+    authenticate(&mut stream, recipient_id, &owner).await;
     let envelope = vec![0x5Au8; 16];
 
     let resp = send_envelope(&mut stream, recipient_id, &envelope, None).await;
@@ -261,10 +322,12 @@ async fn missing_kind_falls_through_and_is_still_delivered() {
 /// receiving loop then falls through to its own decrypt rather than skipping.
 #[tokio::test]
 async fn missing_kind_falls_through_to_a_kind_filtered_pickup() {
-    let handle = ws::start_ws_listener_for_test(60).await;
+    let handle = start_enforcing_listener(60).await;
     let mut stream = ws_connect(handle.addr).await;
 
-    let recipient_id = "kind-missing-filtered";
+    let (owner, owned_id) = fresh_mailbox();
+    let recipient_id = owned_id.as_str();
+    authenticate(&mut stream, recipient_id, &owner).await;
     let envelope = vec![0x77u8; 8];
 
     let resp = send_envelope(&mut stream, recipient_id, &envelope, None).await;
@@ -292,11 +355,15 @@ async fn missing_kind_falls_through_to_a_kind_filtered_pickup() {
 /// envelope, and B's GROUP poll must.
 #[tokio::test]
 async fn same_envelope_for_two_recipients_keeps_each_recipients_tag() {
-    let handle = ws::start_ws_listener_for_test(60).await;
+    let handle = start_enforcing_listener(60).await;
     let mut stream = ws_connect(handle.addr).await;
 
-    let recipient_a = "kind-fanout-a";
-    let recipient_b = "kind-fanout-b";
+    let (owner_a, owned_a) = fresh_mailbox();
+    let recipient_a = owned_a.as_str();
+    let (owner_b, owned_b) = fresh_mailbox();
+    let recipient_b = owned_b.as_str();
+    authenticate(&mut stream, recipient_a, &owner_a).await;
+    authenticate(&mut stream, recipient_b, &owner_b).await;
     // Identical bytes to both recipients — the sender-keys fan-out shape.
     let envelope = vec![0xC1u8; 48];
 
