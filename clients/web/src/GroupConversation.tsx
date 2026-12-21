@@ -78,6 +78,13 @@ export interface GroupConversationProps {
     /** Defaults to a real `RelayTransport`; tests inject a mock here. */
     transport?: GroupTransport;
     /**
+     * Carries the ops that need no mailbox ownership: send and prekey lookup.
+     * The app passes a transport that never authenticates, so the relay cannot
+     * tie a group send to the identity that authenticated on the pickup
+     * socket. Defaults to `transport`.
+     */
+    sendTransport?: Pick<GroupTransport, 'lookupPrekey' | 'sendEnvelope'>;
+    /**
      * An opened `StorageGate` for persisting group membership. If omitted,
      * the component creates one from `globalThis.indexedDB` (production path).
      * Tests inject a mock to simulate persistence across reloads.
@@ -101,6 +108,7 @@ export interface GroupConversationProps {
 
 export const GroupConversation: React.FC<GroupConversationProps> = ({
     transport,
+    sendTransport,
     storageGate,
     identity: identityProp,
     selfRecipientId,
@@ -125,7 +133,7 @@ export const GroupConversation: React.FC<GroupConversationProps> = ({
         removePeer,
         reAddPeer,
         send,
-    } = useGroupConversation({ transport, storageGate, identity: identityProp, selfRecipientId });
+    } = useGroupConversation({ transport, sendTransport, storageGate, identity: identityProp, selfRecipientId });
 
     if (error) {
         return <div role="alert" className="group-error">Group conversation unavailable: {error}</div>;

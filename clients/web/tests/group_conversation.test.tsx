@@ -417,3 +417,112 @@ describe('GroupConversation', () => {
         }
     });
 });
+
+describe('GroupConversation send socket', () => {
+    /** Render with a pickup transport and a separate send transport. */
+    function renderWithSendTransport(
+        transport: ReturnType<typeof makeTransport>,
+        sendTransport: ReturnType<typeof makeTransport>,
+    ) {
+        return render(
+            <GroupConversation
+                identity={selfIdentity}
+                selfRecipientId={selfRecipientId}
+                transport={transport}
+                sendTransport={sendTransport}
+                storageGate={new MockStorageGate({ indexedDB: undefined, keyBytes: new Uint8Array(32) })}
+            />,
+        );
+    }
+
+    /** Create a group, add peer A and send one message. */
+    async function createGroupAndSend(text: string) {
+        fireEvent.click(await screen.findByTestId('create-group-button'));
+        await waitFor(() => expect(screen.getByTestId('member-list')).toBeInTheDocument());
+        await addPeer(peerAId);
+        fireEvent.change(screen.getByTestId('group-message-input'), { target: { value: text } });
+        fireEvent.click(screen.getByTestId('group-send-button'));
+        await waitFor(() => expect(screen.getByText(text)).toBeInTheDocument());
+    }
+
+    test('a group message is sent on the send transport', async () => {
+        const transport = makeTransport();
+        const sendTransport = makeTransport();
+        renderWithSendTransport(transport, sendTransport);
+
+        await createGroupAndSend('goes out on the send socket');
+
+        await waitFor(() => expect(sendTransport.sent.map((d) => d.recipientId)).toContain(peerAId));
+    });
+
+    test('a group message is not sent on the pickup transport', async () => {
+        const transport = makeTransport();
+        const sendTransport = makeTransport();
+        renderWithSendTransport(transport, sendTransport);
+
+        await createGroupAndSend('never on the pickup socket');
+        await waitFor(() => expect(sendTransport.sendEnvelope).toHaveBeenCalled());
+
+        expect(transport.sendEnvelope).not.toHaveBeenCalled();
+    });
+
+    test('a peer is looked up on the send transport', async () => {
+        const transport = makeTransport();
+        const sendTransport = makeTransport();
+        renderWithSendTransport(transport, sendTransport);
+        fireEvent.click(await screen.findByTestId('create-group-button'));
+        await waitFor(() => expect(screen.getByTestId('member-list')).toBeInTheDocument());
+
+        await addPeer(peerAId);
+
+        expect(sendTransport.lookupPrekey).toHaveBeenCalledWith(peerAId);
+    });
+
+    test('a peer is not looked up on the pickup transport', async () => {
+        const transport = makeTransport();
+        const sendTransport = makeTransport();
+        renderWithSendTransport(transport, sendTransport);
+        fireEvent.click(await screen.findByTestId('create-group-button'));
+        await waitFor(() => expect(screen.getByTestId('member-list')).toBeInTheDocument());
+
+        await addPeer(peerAId);
+
+        expect(transport.lookupPrekey).not.toHaveBeenCalled();
+    });
+
+    test('mail is picked up on the pickup transport', async () => {
+        vi.useFakeTimers();
+        try {
+            const transport = makeTransport();
+            const sendTransport = makeTransport();
+            renderWithSendTransport(transport, sendTransport);
+            await flush();
+            fireEvent.click(screen.getByTestId('create-group-button'));
+            await flush();
+
+            await tick(5000);
+
+            expect(transport.pickupEnvelope).toHaveBeenCalled();
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
+    test('mail is never picked up on the send transport', async () => {
+        vi.useFakeTimers();
+        try {
+            const transport = makeTransport();
+            const sendTransport = makeTransport();
+            renderWithSendTransport(transport, sendTransport);
+            await flush();
+            fireEvent.click(screen.getByTestId('create-group-button'));
+            await flush();
+
+            await tick(5000);
+
+            expect(sendTransport.pickupEnvelope).not.toHaveBeenCalled();
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+});

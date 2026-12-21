@@ -286,7 +286,7 @@ export function groupReceiveAddress({
  * behaviour of addressing the roster as-is.
  */
 export interface UseGroupConversationArgs
-    extends Pick<GroupConversationProps, 'transport' | 'storageGate' | 'identity' | 'selfRecipientId'> {
+    extends Pick<GroupConversationProps, 'transport' | 'sendTransport' | 'storageGate' | 'identity' | 'selfRecipientId'> {
     /**
      * The sender's own devices, as published in its own signed device list.
      *
@@ -335,6 +335,7 @@ export interface UseGroupConversationArgs
 
 export function useGroupConversation({
     transport,
+    sendTransport,
     storageGate,
     identity: identityProp,
     selfRecipientId,
@@ -393,6 +394,12 @@ export function useGroupConversation({
     const transportRef = useRef<GroupTransport>(
         transport ?? new RelayTransport(getRelayWsUrl(), 'group'),
     );
+    // Send and prekey lookup need no mailbox ownership, so they go out on a
+    // transport that never authenticates. When the caller injects only one
+    // transport it carries both roles.
+    const sendTransportRef = useRef<Pick<GroupTransport, 'lookupPrekey' | 'sendEnvelope'>>(
+        sendTransport ?? transportRef.current,
+    );
 
     // RelayTransport allows only ONE request in flight (see its one-in-flight
     // constraint): a second concurrent op overwrites the single pending slot and
@@ -449,8 +456,10 @@ export function useGroupConversation({
     // on the render that supplies real props.
     useEffect(() => {
         if (transport) transportRef.current = transport;
+        const nextSendTransport = sendTransport ?? transport;
+        if (nextSendTransport) sendTransportRef.current = nextSendTransport;
         if (storageGate) gateRef.current = storageGate;
-    }, [transport, storageGate]);
+    }, [transport, sendTransport, storageGate]);
 
     // GF-2: the sender's own devices and the discovery transport are read by
     // the send path only, so they live in refs kept fresh per render rather
@@ -914,7 +923,7 @@ export function useGroupConversation({
             let bundleBytes: Uint8Array;
             try {
                 bundleBytes = await runTransportOp(() =>
-                    transportRef.current.lookupPrekey(trimmedId),
+                    sendTransportRef.current.lookupPrekey(trimmedId),
                 );
             } catch {
                 setPeerError('Peer not found');
@@ -1199,7 +1208,7 @@ export function useGroupConversation({
             // `fanOutGroupCiphertext` collects for this device alone.
             send: async (address, bytes) => {
                 const sealed = sealGroupCiphertext(sealingKeys, address, bytes);
-                await runTransportOp(() => transportRef.current.sendEnvelope(address, sealed));
+                await runTransportOp(() => sendTransportRef.current.sendEnvelope(address, sealed));
             },
             onDeviceFailure: ({ address, error }) => {
                 // Only the address and the error class: an address is a public
