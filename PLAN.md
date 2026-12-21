@@ -77,6 +77,8 @@ decentralized transport we control**, rather than adopting a federated protocol'
   mapped through the DHT to the current prekey bundle. No central directory.
 - **Prekey bundles** (signed prekeys + one-time prekeys) are published to the DHT/relays so a sender can
   start an X3DH/PQXDH session while the recipient is **offline**. Replenished automatically.
+  *Today the shipped clients publish one bundle with a signed prekey and a Kyber prekey and no one-time
+  prekeys; a relay hands it to every new contact. The one-time prekey pool is not built.*
 - **Verification:** TOFU (trust-on-first-use) plus **safety-number / fingerprint comparison** for manual
   out-of-band verification — same model as Signal.
 - **Abuse/spam control** (needed because there's no phone-number cost): client-side **proof-of-work** on

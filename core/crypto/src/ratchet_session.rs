@@ -100,7 +100,6 @@ pub struct DoubleRatchetSession {
     /// can re-reference them. `None` on a sender.
     signed_prekey: Option<SignedPreKeyRecord>,
     kyber_prekey: Option<KyberPreKeyRecord>,
-    one_time_prekey: Option<PreKeyRecord>,
     /// Addresses this receiver (Bob) has successfully decrypted a message from, in first-seen
     /// order. Persisted by [`to_bytes`](Self::to_bytes) so a restored receiver can keep
     /// ratcheting with every peer it has heard from. Empty on a sender.
@@ -528,7 +527,6 @@ impl DoubleRatchetSession {
             remote_address: Some(remote_address),
             signed_prekey: None,
             kyber_prekey: None,
-            one_time_prekey: None,
             known_remotes: Vec::new(),
         })
     }
@@ -658,7 +656,6 @@ impl DoubleRatchetSession {
             remote_address: None,
             signed_prekey: Some(signed_prekey),
             kyber_prekey: Some(kyber_prekey),
-            one_time_prekey,
             known_remotes,
         })
     }
@@ -709,7 +706,6 @@ impl DoubleRatchetSession {
             remote_address: None,
             signed_prekey: Some(signed_prekey),
             kyber_prekey: Some(kyber_prekey),
-            one_time_prekey: Some(one_time_prekey),
             known_remotes: Vec::new(),
         })
     }
@@ -725,15 +721,18 @@ impl DoubleRatchetSession {
             .kyber_prekey
             .as_ref()
             .ok_or(SessionError::NotPublisher)?;
-        let one_time_prekey = self.one_time_prekey.as_ref();
-
+        // The bundle carries no one-time prekey. A relay hands the same published bundle to
+        // every new contact until its owner replaces it, and libsignal deletes a one-time
+        // prekey when the first sender uses it, so a bundle that named one would work for a
+        // single contact and fail with "invalid prekey identifier" for every later one. Without
+        // it, senders use the signed-prekey (plus Kyber) path, which any number of them can use.
         build_prekey_bundle(
             REGISTRATION_ID,
             device(),
             &self.identity,
             signed_prekey,
             kyber_prekey,
-            one_time_prekey,
+            None,
         )
         .map_err(SessionError::PreKey)
     }
@@ -779,7 +778,6 @@ impl DoubleRatchetSession {
             remote_address: Some(remote_address),
             signed_prekey: None,
             kyber_prekey: None,
-            one_time_prekey: None,
             known_remotes: Vec::new(),
         })
     }
