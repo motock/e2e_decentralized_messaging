@@ -33,6 +33,7 @@ import {
     type DiscoveryTransport,
 } from './discovery';
 import { revokeDevice } from './revocation';
+import { usePeerLookupTransport } from './usePeerLookupTransport';
 import {
     restoreOwnDeviceList,
     saveOwnDeviceList,
@@ -448,6 +449,7 @@ export default function App({ deviceList: deviceListProp }: { deviceList?: Devic
         prevDiscoveryTransportRef.current = discoveryTransport;
         if (prev && prev !== discoveryTransport) prev.close();
     }, [discoveryTransport]);
+    const peerLookupTransport = usePeerLookupTransport(relayUrl);
 
     // DL-1: the primary's device-0 prekey bundle, handed to the scan path so it
     // can build and publish the next signed list. Only device 0 (the primary)
@@ -594,7 +596,7 @@ export default function App({ deviceList: deviceListProp }: { deviceList?: Devic
             try {
                 const heldVersion = peerListsRef.current.get(peerId)?.version ?? null;
                 const verified = await lookupDeviceList(
-                    discoveryTransport,
+                    peerLookupTransport,
                     peerId,
                     remoteIdentityKey,
                     heldVersion,
@@ -621,7 +623,7 @@ export default function App({ deviceList: deviceListProp }: { deviceList?: Devic
     }, [
         remoteIdentityKey,
         activePeerId,
-        discoveryTransport,
+        peerLookupTransport,
         deviceListProp,
         identity?.recipientId,
     ]);
