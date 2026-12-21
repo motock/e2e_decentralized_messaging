@@ -725,15 +725,18 @@ impl DoubleRatchetSession {
             .kyber_prekey
             .as_ref()
             .ok_or(SessionError::NotPublisher)?;
-        let one_time_prekey = self.one_time_prekey.as_ref();
-
+        // The bundle carries no one-time prekey. A relay hands the same published bundle to
+        // every new contact until its owner replaces it, and libsignal deletes a one-time
+        // prekey when the first sender uses it, so a bundle that named one would work for a
+        // single contact and fail with "invalid prekey identifier" for every later one. Without
+        // it, senders use the signed-prekey (plus Kyber) path, which any number of them can use.
         build_prekey_bundle(
             REGISTRATION_ID,
             device(),
             &self.identity,
             signed_prekey,
             kyber_prekey,
-            one_time_prekey,
+            None,
         )
         .map_err(SessionError::PreKey)
     }

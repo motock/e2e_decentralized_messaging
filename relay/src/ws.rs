@@ -828,8 +828,10 @@ pub async fn handle_request_on_connection(
                     return WsResponse::err("RateLimitExceeded");
                 }
             }
+            // `peek`, not `pickup`: the bundle must stay for the next new contact. Its
+            // owner replaces it by publishing again.
             let prekey_key = format!("prekey:{recipient_id}");
-            match state.prekeys.pickup(&prekey_key) {
+            match state.prekeys.peek(&prekey_key) {
                 Ok(bundle_bytes) => WsResponse::ok_bundle(b64_encode(&bundle_bytes)),
                 Err(StoreError::NotFound) => WsResponse::err("NotFound"),
                 Err(StoreError::Expired) => WsResponse::err("Expired"),
