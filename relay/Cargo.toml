@@ -43,6 +43,10 @@ futures = "0.3"
 # its own storage, so at-rest encryption is defense in depth rather than a contract
 # term. `bundled` compiles SQLite in, so no system libsqlite3 is required.
 rusqlite = { version = "0.40", features = ["bundled"] }
+# Mailbox ownership (RELAY-AUTH): verify relay-auth signatures and the
+# primary-signed device list that binds a linked-device mailbox to its key.
+protocol = { path = "../core/protocol" }
+libsignal-protocol.workspace = true
 
 [dev-dependencies]
 futures = "0.3"

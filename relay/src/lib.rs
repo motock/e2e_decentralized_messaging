@@ -18,6 +18,7 @@ use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use tracing::{info, warn};
 
+pub mod mailbox_auth;
 pub mod pow;
 pub mod ratelimit;
 pub mod store;
