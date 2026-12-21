@@ -10,11 +10,16 @@
 //!   device id; the account's primary-signed device list must list `owner_key` as device `N`.
 //! - anything else with no `:` is the bare account mailbox, bound to `b64(owner_key)`.
 //!
+//! A binding is checked when a connection authenticates and again on every owner-only op
+//! ([`ConnectionAuth::is_still_bound`]). Bare and `link:` bindings are fixed by the id itself;
+//! a `B:N` binding follows the account's device list as stored at the time of the op, so a
+//! removed device or a replaced key stops being served without reconnecting.
+//!
 //! This module is pure logic: no I/O and no logging. The device-list lookup is injected as
 //! a closure so the caller owns the store, and failures are returned as [`AuthFailure`] for
 //! the caller to map to wire errors.
 
-use std::collections::HashSet;
+use std::collections::HashMap;
 
 use libsignal_protocol::IdentityKey;
 use protocol::device_list::{derive_link_key, SignedDeviceList};
@@ -137,12 +142,16 @@ fn canonical_account_key(account: &str) -> Option<Vec<u8>> {
 }
 
 /// The mailboxes one connection has authenticated for, bounded by
-/// [`MAX_AUTHENTICATED_MAILBOXES`].
+/// [`MAX_AUTHENTICATED_MAILBOXES`], each with the owner key that authenticated for it.
+///
+/// Authorisation is not final: [`ConnectionAuth::is_still_bound`] re-checks the binding on
+/// every owner-only op. An entry is kept when its re-check fails, so the same connection is
+/// served again if the device list names that key again.
 ///
 /// A fresh connection starts empty. Nothing is shared across connections.
 #[derive(Debug, Default)]
 pub struct ConnectionAuth {
-    authorised: HashSet<String>,
+    authorised: HashMap<String, Vec<u8>>,
 }
 
 impl ConnectionAuth {
@@ -150,8 +159,24 @@ impl ConnectionAuth {
         Self::default()
     }
 
+    /// Whether this connection has authenticated for `recipient_id`. It does not re-check
+    /// the binding; use [`ConnectionAuth::is_still_bound`] before serving an owner-only op.
     pub fn is_authorised(&self, recipient_id: &str) -> bool {
-        self.authorised.contains(recipient_id)
+        self.authorised.contains_key(recipient_id)
+    }
+
+    /// Whether the key that authenticated for `recipient_id` on this connection is still
+    /// bound to it. Bare and link bindings cannot change, so only a `B:N` id reaches
+    /// `load_device_list`. `false` for a mailbox this connection never authenticated for.
+    pub fn is_still_bound(
+        &self,
+        recipient_id: &str,
+        load_device_list: impl FnOnce(&str) -> Option<Vec<u8>>,
+    ) -> bool {
+        match self.authorised.get(recipient_id) {
+            Some(owner_key) => check_binding(recipient_id, owner_key, load_device_list).is_ok(),
+            None => false,
+        }
     }
 
     /// Verifies a relay-auth signature and the owner-key binding, then authorises
@@ -164,14 +189,15 @@ impl ConnectionAuth {
         signature: &[u8],
         load_device_list: impl FnOnce(&str) -> Option<Vec<u8>>,
     ) -> Result<(), AuthFailure> {
-        let is_new_mailbox = !self.authorised.contains(recipient_id);
+        let is_new_mailbox = !self.authorised.contains_key(recipient_id);
         if is_new_mailbox && self.authorised.len() >= MAX_AUTHENTICATED_MAILBOXES {
             return Err(AuthFailure::TooManyMailboxes);
         }
         verify_relay_auth(owner_key, recipient_id, nonce, signature)
             .map_err(map_relay_auth_error)?;
         check_binding(recipient_id, owner_key, load_device_list)?;
-        self.authorised.insert(recipient_id.to_owned());
+        self.authorised
+            .insert(recipient_id.to_owned(), owner_key.to_vec());
         Ok(())
     }
 }
