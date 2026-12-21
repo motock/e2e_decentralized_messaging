@@ -203,7 +203,12 @@ compromised by an attacker who gains full read/write access to its storage and l
   - (d) a malicious relay can simply ignore enforcement. This control protects users from other
     relay clients, not from the relay operator;
   - (e) revoking a linked device cuts its relay access from its next owner-only op, but envelopes
-    it already picked up are not recalled.
+    it already picked up are not recalled;
+  - (f) the relay refuses a device-list rollback on `publish_discovery` (a list whose version is
+    lower than the stored one is refused with `StaleDeviceList`), but two different lists with the
+    SAME version are both accepted, because the primary key signs both. The guard also resets when
+    the stored list expires after the 7-day discovery TTL: a rollback then succeeds until the
+    primary republishes.
 
 ### 5.2 Malicious DHT peer
 

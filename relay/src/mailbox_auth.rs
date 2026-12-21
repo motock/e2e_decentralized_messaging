@@ -97,15 +97,10 @@ fn check_linked_device(
     load_device_list: impl FnOnce(&str) -> Option<Vec<u8>>,
 ) -> Result<(), AuthFailure> {
     let device_id = parse_device_id(device).ok_or(AuthFailure::NotBindable)?;
-    let account_key = canonical_account_key(account).ok_or(AuthFailure::NotBindable)?;
+    canonical_account_key(account).ok_or(AuthFailure::NotBindable)?;
     let blob = load_device_list(account).ok_or(AuthFailure::NoDeviceList)?;
 
-    let list = SignedDeviceList::from_bytes(&blob).map_err(|_| AuthFailure::BadDeviceList)?;
-    let account_identity =
-        IdentityKey::decode(&account_key).map_err(|_| AuthFailure::BadDeviceList)?;
-    list.verify(&account_identity)
-        .map_err(|_| AuthFailure::BadDeviceList)?;
-
+    let list = verified_device_list(account, &blob)?;
     let entry = list
         .entries
         .iter()
@@ -116,6 +111,21 @@ fn check_linked_device(
     } else {
         Err(AuthFailure::DeviceKeyMismatch)
     }
+}
+
+/// Parses `blob` as the device list of the account whose bare id is `account` and
+/// verifies it against that account's identity key.
+///
+/// `Err(NotBindable)` when `account` is not a canonical bare id, and `Err(BadDeviceList)`
+/// when the blob does not parse, the key does not decode, or the list fails verification.
+pub fn verified_device_list(account: &str, blob: &[u8]) -> Result<SignedDeviceList, AuthFailure> {
+    let account_key = canonical_account_key(account).ok_or(AuthFailure::NotBindable)?;
+    let list = SignedDeviceList::from_bytes(blob).map_err(|_| AuthFailure::BadDeviceList)?;
+    let account_identity =
+        IdentityKey::decode(&account_key).map_err(|_| AuthFailure::BadDeviceList)?;
+    list.verify(&account_identity)
+        .map_err(|_| AuthFailure::BadDeviceList)?;
+    Ok(list)
 }
 
 /// Parses the `N` of a `B:N` id. Canonical decimal only: no sign, no leading zero, no
