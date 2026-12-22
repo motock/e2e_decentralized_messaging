@@ -1,5 +1,6 @@
 // Real-browser smoke test: three Chrome profiles talk through a real relay. It covers a message
-// each way, a second new contact reaching the same person, a reload, and a three-person group.
+// each way, a second new contact reaching the same person, a reload, a three-person group, and
+// linking a second device that then receives the account's mail.
 //
 // The unit tests run in Node, where the page's Content-Security-Policy does not apply and Node
 // globals such as `Buffer` exist. This script loads the built `dist/` in headless Chrome instead,
@@ -205,6 +206,46 @@ async function sendGroupMessage(from, text) {
     await waitFor(from, clickTestId('group-send-button'), 'the group Send button');
 }
 
+const LINKING_CODE = `(() => {
+    const code = [...document.querySelectorAll('code')].find((entry) => /^[0-9a-f]{66}$/.test(entry.textContent.trim()));
+    return code ? code.textContent.trim() : null;
+})()`;
+const SAFETY_NUMBER = `(() => {
+    const element = document.querySelector('[data-testid="link-safety-number"]');
+    return element ? element.textContent.trim() : null;
+})()`;
+const tickSafetyNumberMatches = `(() => {
+    const box = document.querySelector('input[aria-label="Safety number matches on both devices"]');
+    if (!box) return false;
+    if (!box.checked) box.click();
+    return box.checked;
+})()`;
+
+/**
+ * Link `newDevice` into `primary`'s account the way two people would: the new device shows its
+ * code, the primary enters it, and each confirms the same safety number.
+ */
+async function linkDevice(newDevice, primary) {
+    await waitFor(newDevice, clickButton('Link'), 'the Link view');
+    await waitFor(primary, clickButton('Link'), 'the Link view');
+    await waitFor(newDevice, clickButton('Show QR code (this device)'), 'the Show QR code button');
+    const code = await waitFor(newDevice, LINKING_CODE, 'a linking code');
+    await waitFor(primary, clickButton('Enter linking code (from other device)'), 'the Enter linking code button');
+    await waitFor(primary, typeInto('input[aria-label="Linking code input"]', code), 'the linking code field');
+    await waitFor(primary, clickButton('Continue'), 'an enabled Continue button');
+
+    const onPrimary = await waitFor(primary, SAFETY_NUMBER, "the primary's safety number");
+    const onNewDevice = await waitFor(newDevice, SAFETY_NUMBER, "the new device's safety number");
+    if (onPrimary !== onNewDevice) fail('the two devices show different safety numbers');
+
+    for (const device of [primary, newDevice]) {
+        await waitFor(device, tickSafetyNumberMatches, 'the safety number checkbox');
+        await waitFor(device, clickButton('Authorize device'), 'an enabled Authorize button');
+        await waitFor(device, pageShows('Device linked successfully!'), 'the linked confirmation');
+        await waitFor(device, clickButton('Direct'), 'the Direct view');
+    }
+}
+
 async function main() {
     if (!chromeBin) fail('no Chrome found; set CHROME_BIN');
     if (!existsSync(path.join(distDir, 'index.html'))) fail(`no built web client at ${distDir}; run npm run build`);
@@ -254,6 +295,21 @@ async function main() {
         await waitFor(alice, pageShows('smoke: bob to the group'), "bob's group message");
         await waitFor(carol, pageShows('smoke: bob to the group'), "bob's group message");
         console.log('browser smoke: three profiles exchanged group messages');
+
+        // Alice becomes a second device of bob's account. Carol learns bob's new device list when
+        // she enters his id again, so she starts from a fresh page; her first message must then
+        // reach both of bob's devices. The pause lets that lookup finish: a send that beats it
+        // goes to the primary device only.
+        await linkDevice(alice, bob);
+        await carol.reload();
+        await sleep(1000);
+        await ready(carol);
+        await waitFor(carol, typeInto('input[aria-label="Recipient ID"]', bobId), 'the recipient field');
+        await sleep(2000);
+        await sendMessage(carol, bobId, 'smoke: carol to both of bob\'s devices');
+        await waitFor(bob, pageShows("smoke: carol to both of bob's devices"), "carol's message on the primary");
+        await waitFor(alice, pageShows("smoke: carol to both of bob's devices"), "carol's message on the linked device");
+        console.log('browser smoke: a linked device received the first message sent to the account');
     } finally {
         server.close();
     }
