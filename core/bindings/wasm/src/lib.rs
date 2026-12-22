@@ -55,6 +55,8 @@ mod device_list;
 pub use device_list::*;
 mod group_frame;
 pub use group_frame::*;
+mod group_id;
+pub use group_id::*;
 mod relay_auth;
 pub use relay_auth::*;
 mod sealed;
