@@ -102,6 +102,13 @@ export interface ResolvedGroupRecipients {
     /** Handles that fell back to the bare primary address. */
     unresolvedMembers: string[];
     /**
+     * The subset of `unresolvedMembers` that has simply never published a
+     * device list: the relay holds none and no version was ever applied. This
+     * is the normal state of a single-device account, not a coverage gap, so a
+     * caller can leave these handles out of any warning.
+     */
+    neverListedMembers: string[];
+    /**
      * The device-list version applied for each handle in this call.
      *
      * Callers must persist these as a durable monotonic floor and pass them
@@ -408,6 +415,7 @@ export async function resolveGroupRecipients({
 
     const recipients: GroupDeviceRecipient[] = [];
     const unresolvedMembers: string[] = [];
+    const neverListedMembers: string[] = [];
     const seenAddresses = new Set<string>();
     // Versions applied in this call, so a repeated handle cannot be walked
     // backwards within a single resolution.
@@ -505,6 +513,12 @@ export async function resolveGroupRecipients({
                 address: handle,
             });
             unresolvedMembers.push(handle);
+            // No list on the relay and none ever applied: a single-device
+            // account. A list that vanished after a version was applied, or
+            // one that failed verification, is not this case.
+            if (reason === 'no-fresh-list' && heldVersion === null) {
+                neverListedMembers.push(handle);
+            }
             console.warn('group recipients: member device list unavailable; using primary handle', {
                 handleRef: handleRef(handle),
                 reason,
@@ -576,7 +590,7 @@ export async function resolveGroupRecipients({
         });
     }
 
-    return { recipients, unresolvedMembers, appliedVersions, appliedLists };
+    return { recipients, unresolvedMembers, neverListedMembers, appliedVersions, appliedLists };
 }
 
 // ── GF-3: fan the one ciphertext out to every recipient device ──────────────

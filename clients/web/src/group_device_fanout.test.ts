@@ -373,16 +373,17 @@ describe('GF-3 group device fan-out', () => {
         expect(new Set(addresses).size).toBe(addresses.length);
     });
 
-    it('still delivers to a member with no usable device list, noting primary-only coverage', async () => {
+    it('still delivers to a member that never published a device list, with no warning', async () => {
         const { sent, result } = await runSend({ aliceListAvailable: false });
 
         // The bare fallback address is the only one, and it is delivered to.
         expect(sent.map((s) => s.address)).toEqual(['alice']);
         const message = result.current.messages.at(-1);
         expect(message?.sendStatus).toBe('sent');
-        expect(result.current.sendError).toBe(
-            'Only the primary device of 1 member(s) could be reached.',
-        );
+        // A single-device account publishes no list, so this is not a gap
+        // (WB-13). The warning for an unusable list is pinned in
+        // `group_no_list_silent.test.ts`.
+        expect(result.current.sendError).toBeNull();
     });
 
     it('does not log key or device-list bytes', async () => {

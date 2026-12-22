@@ -1220,7 +1220,11 @@ export function useGroupConversation({
                     errorClass: error instanceof Error ? error.constructor.name : typeof error,
                 });
             },
-            unresolvedMembers: resolved.unresolvedMembers,
+            // A member that has never published a device list is a
+            // single-device account, so it is left out of the primary-only note.
+            unresolvedMembers: resolved.unresolvedMembers.filter(
+                (handle) => !resolved.neverListedMembers.includes(handle),
+            ),
             // The sender's own other devices are delivery targets, not members:
             // excluding the handle keeps `sendTotal` equal to the real member
             // count and keeps an own-device failure out of `sendFailures`.
