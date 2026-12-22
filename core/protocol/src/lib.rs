@@ -7,4 +7,5 @@
 pub mod device_list;
 pub mod fanout;
 pub mod group;
+pub mod group_frame;
 pub mod relay_auth;
