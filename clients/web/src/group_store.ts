@@ -60,14 +60,32 @@ export function isGroupId(value: unknown): value is string {
 }
 
 /**
- * The name trimmed, or an error. A name is shown to the user and, later, sent
- * to the people invited, so control characters and line breaks are refused.
+ * Characters a group name may not contain. A name is chosen by whoever creates
+ * the group and is shown to the people invited at the moment they decide
+ * whether to trust the invitation, so it must read as exactly what it is.
+ *
+ *  - C0/C1 controls and DEL: line breaks and terminal or markup escapes.
+ *  - U+061C, U+200E/U+200F, U+202A-U+202E, U+2066-U+2069 (bidi marks,
+ *    embeddings, overrides, isolates): reorder the text around the name.
+ *  - U+00AD, U+034F, U+180E, U+200B-U+200D, U+2060-U+2065, U+FEFF
+ *    (invisible): let two different names look the same. This includes the
+ *    zero-width joiner, so joined emoji sequences are refused too.
+ *  - U+115F, U+1160, U+3164, U+FFA0 (blank fillers): a name that shows as
+ *    nothing.
+ *  - U+2028/U+2029 (line and paragraph separators).
+ *  - Lone surrogates: not text, and they do not survive encoding.
+ */
+const FORBIDDEN_NAME_CHARS =
+    /[\u0000-\u001f\u007f-\u009f\u00ad\u034f\u061c\u115f\u1160\u180e\u200b-\u200f\u2028-\u202e\u2060-\u2069\u3164\ufeff\uffa0]|\p{Cs}/u;
+
+/**
+ * The name in its stored form (trimmed, composed), or an error.
  */
 export function validatedGroupName(raw: unknown): string {
     if (typeof raw !== 'string') throw new Error('invalid group name');
-    const name = raw.trim();
+    if (FORBIDDEN_NAME_CHARS.test(raw)) throw new Error('invalid group name');
+    const name = raw.normalize('NFC').trim();
     if (name.length === 0 || name.length > MAX_GROUP_NAME_LENGTH) throw new Error('invalid group name');
-    if (/[\u0000-\u001f\u007f]/.test(name)) throw new Error('invalid group name');
     return name;
 }
 

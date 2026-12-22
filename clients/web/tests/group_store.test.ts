@@ -105,6 +105,66 @@ describe('validatedGroupName', () => {
     test('should_reject_a_non_string', () => {
         expect(() => validatedGroupName(42)).toThrow('invalid group name');
     });
+
+    test('should_reject_a_right_to_left_override', () => {
+        expect(() => validatedGroupName('\u202egnp.evil')).toThrow('invalid group name');
+    });
+
+    test('should_reject_a_bidi_isolate', () => {
+        expect(() => validatedGroupName('Book\u2066club')).toThrow('invalid group name');
+    });
+
+    test('should_reject_a_name_that_is_only_a_zero_width_space', () => {
+        expect(() => validatedGroupName('\u200b')).toThrow('invalid group name');
+    });
+
+    test('should_reject_a_zero_width_joiner_inside_a_name', () => {
+        expect(() => validatedGroupName('Book\u200dclub')).toThrow('invalid group name');
+    });
+
+    test('should_reject_a_line_separator', () => {
+        expect(() => validatedGroupName('Book\u2028club')).toThrow('invalid group name');
+    });
+
+    test('should_reject_a_c1_control_character', () => {
+        expect(() => validatedGroupName('Book\u0085club')).toThrow('invalid group name');
+    });
+
+    test('should_reject_a_name_that_is_only_a_blank_filler_character', () => {
+        expect(() => validatedGroupName('\u3164')).toThrow('invalid group name');
+    });
+
+    test('should_reject_a_word_joiner', () => {
+        expect(() => validatedGroupName('Book\u2060club')).toThrow('invalid group name');
+    });
+
+    test('should_reject_a_soft_hyphen', () => {
+        expect(() => validatedGroupName('Book\u00adclub')).toThrow('invalid group name');
+    });
+
+    test('should_reject_a_byte_order_mark', () => {
+        expect(() => validatedGroupName('\ufeffBook club')).toThrow('invalid group name');
+    });
+
+    test('should_reject_a_lone_surrogate', () => {
+        expect(() => validatedGroupName('Book\ud800club')).toThrow('invalid group name');
+    });
+
+    test('should_accept_an_emoji_outside_the_basic_plane', () => {
+        expect(validatedGroupName('Book club \u{1f4da}')).toBe('Book club \u{1f4da}');
+    });
+
+    test('should_accept_accented_and_non_latin_letters', () => {
+        expect(validatedGroupName('Caf\u00e9 \u8aad\u66f8')).toBe('Caf\u00e9 \u8aad\u66f8');
+    });
+
+    test('should_return_a_decomposed_name_in_composed_form', () => {
+        expect(validatedGroupName('Cafe\u0301')).toBe('Caf\u00e9');
+    });
+
+    test('should_trim_unicode_spaces_around_a_name', () => {
+        expect(validatedGroupName('\u2003Book club\u00a0')).toBe('Book club');
+    });
 });
 
 describe('validatedGroupIndex', () => {
