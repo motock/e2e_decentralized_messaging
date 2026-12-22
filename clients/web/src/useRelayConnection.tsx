@@ -197,6 +197,13 @@ export function RelayConnectionPanel({
     const [validationError, setValidationError] = useState<string | null>(null);
     const [warning, setWarning] = useState<string | null>(null);
     const [detailsOpen, setDetailsOpen] = useState(false);
+    const [settingsOpen, setSettingsOpen] = useState(false);
+
+    // The address field stays folded away while the relay works, and opens by
+    // itself when it does not: that is when the address needs looking at.
+    useEffect(() => {
+        if (status === 'unreachable') setSettingsOpen(true);
+    }, [status]);
 
     // Keep the field in sync when the resolved URL changes externally (e.g.
     // after an empty-input reset falls back to the default).
@@ -266,6 +273,7 @@ export function RelayConnectionPanel({
             <div className={`rail-relay-status rail-relay-status--${status}`}>
                 {status === 'connecting' && (
                     <span role="status" className="rail-relay-indicator">
+                        <span className="rail-relay-dot" aria-hidden="true" />
                         Connecting to relay…
                     </span>
                 )}
@@ -278,6 +286,7 @@ export function RelayConnectionPanel({
                 {status === 'unreachable' && (
                     <>
                         <span role="alert" className="rail-relay-indicator">
+                            <span className="rail-relay-dot" aria-hidden="true" />
                             Can&apos;t reach relay
                         </span>
                         <button
@@ -306,25 +315,39 @@ export function RelayConnectionPanel({
                 )}
             </div>
 
-            <form className="rail-relay-field" onSubmit={apply}>
-                <label className="rail-relay-field-label" htmlFor="rail-relay-url-input">
-                    Relay URL
-                </label>
-                <input
-                    id="rail-relay-url-input"
-                    aria-label="Relay URL"
-                    className="rail-relay-field-input"
-                    type="text"
-                    spellCheck={false}
-                    autoComplete="off"
-                    value={inputValue}
-                    onChange={(e) => setInputValue(e.target.value)}
-                />
-                <button type="submit" className="rail-relay-field-apply">
-                    Apply
-                </button>
-            </form>
-            <p className="rail-relay-field-hint">Separate several relays with commas.</p>
+            <details
+                className="rail-relay-settings"
+                open={settingsOpen}
+                onToggle={(e) => setSettingsOpen(e.currentTarget.open)}
+            >
+                <summary className="rail-relay-summary">
+                    <span className="rail-relay-resolved" title="Resolved relay URL in use">
+                        {resolvedUrl}
+                    </span>
+                    <span className="rail-relay-change">
+                        {settingsOpen ? 'Close' : 'Change'}
+                    </span>
+                </summary>
+                <form className="rail-relay-field" onSubmit={apply}>
+                    <label className="rail-relay-field-label" htmlFor="rail-relay-url-input">
+                        Relay URL
+                    </label>
+                    <input
+                        id="rail-relay-url-input"
+                        aria-label="Relay URL"
+                        className="rail-relay-field-input"
+                        type="text"
+                        spellCheck={false}
+                        autoComplete="off"
+                        value={inputValue}
+                        onChange={(e) => setInputValue(e.target.value)}
+                    />
+                    <button type="submit" className="rail-relay-field-apply">
+                        Apply
+                    </button>
+                </form>
+                <p className="rail-relay-field-hint">Separate several relays with commas.</p>
+            </details>
             {validationError && (
                 <div className="rail-relay-validation" role="alert">
                     {validationError}
@@ -335,9 +358,6 @@ export function RelayConnectionPanel({
                     {warning}
                 </div>
             )}
-            <div className="rail-relay-resolved" title="Resolved relay URL in use">
-                {resolvedUrl}
-            </div>
         </div>
     );
 }

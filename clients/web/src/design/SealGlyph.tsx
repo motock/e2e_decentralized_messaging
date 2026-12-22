@@ -5,7 +5,7 @@ export interface SealGlyphProps {
    * a device fingerprint. The same value always produces the same glyph. */
   value: string;
   size?: number;
-  tone?: 'neutral' | 'verified' | 'alert';
+  tone?: 'neutral' | 'verified' | 'alert' | 'paper';
   title?: string;
   className?: string;
 }
@@ -14,6 +14,8 @@ const TONE_COLORS: Record<NonNullable<SealGlyphProps['tone']>, { fill: string; s
   neutral: { fill: 'rgba(148, 155, 171, 0.16)', stroke: 'var(--text-secondary)' },
   verified: { fill: 'var(--verified-tint)', stroke: 'var(--verified)' },
   alert: { fill: 'var(--alert-tint)', stroke: 'var(--alert)' },
+  // Drawn on a paper surface (the identity card), where the ink tones vanish.
+  paper: { fill: 'rgba(42, 35, 24, 0.14)', stroke: 'var(--paper-ink)' },
 };
 
 const POINT_COUNT = 9;
