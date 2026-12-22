@@ -21,7 +21,7 @@ import {
 import { connectRelays, getRelayWsUrls } from './multi_relay_transport';
 import { relayAuthSignerFor } from './relay_auth';
 import { bytesToBase64 } from './base64';
-import type { PersistedIdentity } from './identity';
+import { recipientIdToPublicBytes, type PersistedIdentity } from './identity';
 import './Conversation.css';
 
 /**
@@ -514,6 +514,13 @@ export const Conversation: React.FC<ConversationProps> = ({
                         env.device_id === 0 ? trimmedPeerId : `${trimmedPeerId}:${env.device_id}`;
                     await sendTransportRef.current.sendEnvelope(address, env.envelope);
                 }
+
+                // No single-recipient session is established on this path, so the
+                // key is reported here or the safety number would never appear. It
+                // is the key the recipient id names: the one App verified this
+                // device list against.
+                const accountKey = recipientIdToPublicBytes(trimmedPeerId);
+                if (accountKey) onRemoteIdentityKeyChange?.(trimmedPeerId, accountKey);
 
                 const msg: Message = {
                     id: Math.random().toString(36).substr(2, 9),

@@ -22,7 +22,11 @@ import * as wasmBindings from '../../../core/bindings/wasm/pkg/index.js';
 import { SealGlyph } from './design/SealGlyph';
 import { StorageGate } from './storage';
 import { getStorageKey, getStoragePassword } from './storage_key';
-import { loadOrGenerateIdentity, type PersistedIdentity } from './identity';
+import {
+    loadOrGenerateIdentity,
+    recipientIdToPublicBytes,
+    type PersistedIdentity,
+} from './identity';
 import { getRelayWsUrl } from './relay_transport';
 import {
     clearRelayWsUrls,
@@ -605,7 +609,14 @@ export default function App({ deviceList: deviceListProp }: { deviceList?: Devic
                 (peerId ? peerListsRef.current.get(peerId) : undefined) ?? deviceListProp,
             );
         }
-        if (!remoteIdentityKey || !peerId) return;
+        // A recipient id is the base64 of the account's identity key, so a complete
+        // id names the key its list must be signed by. Fetching on the id, without
+        // waiting for a first send to report a key, is what lets the FIRST message
+        // fan out to every device; and the id's key wins over a reported one, which
+        // comes from a relay-served bundle. A peer id that is not a recipient id
+        // (tests, future handles) falls back to the reported key.
+        const expectedAccount = recipientIdToPublicBytes(peerId) ?? remoteIdentityKey;
+        if (!expectedAccount || !peerId) return;
         let cancelled = false;
         (async () => {
             try {
@@ -613,7 +624,7 @@ export default function App({ deviceList: deviceListProp }: { deviceList?: Devic
                 const verified = await lookupDeviceList(
                     peerLookupTransport,
                     peerId,
-                    remoteIdentityKey,
+                    expectedAccount,
                     heldVersion,
                 );
                 if (cancelled || !verified) return;
