@@ -72,14 +72,25 @@ impl DoubleRatchetSession {
     /// padded (including an unpadded message from a pre-padding client) is rejected as
     /// [`SealedEnvelopeError::Malformed`]; there is no fallback to the unpadded form.
     pub async fn decrypt_sealed(&mut self, sealed: &[u8]) -> Result<Vec<u8>, SealedSessionError> {
+        self.decrypt_sealed_with_sender(sealed)
+            .await
+            .map(|(plaintext, _sender)| plaintext)
+    }
+
+    /// [`decrypt_sealed`](Self::decrypt_sealed), also returning the identity key of the device
+    /// that sent the message, as authenticated by the ratchet inside the sealed layer.
+    pub async fn decrypt_sealed_with_sender(
+        &mut self,
+        sealed: &[u8],
+    ) -> Result<(Vec<u8>, IdentityKey), SealedSessionError> {
         let inner = open_envelope(&self.identity, sealed).map_err(SealedSessionError::Seal)?;
-        let padded = Zeroizing::new(
-            self.decrypt(&inner)
-                .await
-                .map_err(SealedSessionError::Session)?,
-        );
+        let (padded, sender) = self
+            .decrypt_with_sender(&inner)
+            .await
+            .map_err(SealedSessionError::Session)?;
+        let padded = Zeroizing::new(padded);
         unpad(&padded)
-            .map(<[u8]>::to_vec)
+            .map(|plaintext| (plaintext.to_vec(), sender))
             .ok_or(SealedSessionError::Seal(SealedEnvelopeError::Malformed))
     }
 

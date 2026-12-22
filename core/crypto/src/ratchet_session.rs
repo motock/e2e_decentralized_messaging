@@ -823,6 +823,20 @@ impl DoubleRatchetSession {
     /// A mismatch is rejected before `libsignal` binds anything, which closes both the
     /// first-contact impersonation and the address-preemption (DoS) consequences.
     pub async fn decrypt(&mut self, envelope: &[u8]) -> Result<Vec<u8>, SessionError> {
+        self.decrypt_with_sender(envelope)
+            .await
+            .map(|(plaintext, _sender)| plaintext)
+    }
+
+    /// [`decrypt`](Self::decrypt), also returning the identity key of the device that sent the
+    /// envelope. The key is the one the ratchet authenticated: it is read from the identity
+    /// store only after the decrypt succeeded, and is required to hash to the envelope's
+    /// declared sender. One receiver session serves every peer, so this is how a caller learns
+    /// which peer a message came from.
+    pub async fn decrypt_with_sender(
+        &mut self,
+        envelope: &[u8],
+    ) -> Result<(Vec<u8>, IdentityKey), SessionError> {
         if envelope.len() < ENVELOPE_PREFIX_LEN {
             return Err(SessionError::MalformedEnvelope);
         }
@@ -885,6 +899,17 @@ impl DoubleRatchetSession {
         .await
         .map_err(SessionError::Decrypt)?;
 
+        // The identity the ratchet just authenticated for this address. Fail closed if it is
+        // absent or does not hash to the declared sender: no plaintext without a named sender.
+        let sender_key = self
+            .store
+            .identity_store
+            .get_identity(&sender_address)
+            .await
+            .map_err(SessionError::Store)?
+            .filter(|key| hash_of_identity_key(key) == sender_hash)
+            .ok_or(SessionError::IdentityHashMismatch)?;
+
         // Only a *successful* decrypt records the sender: a failed decrypt must leave the
         // session state (including `known_remotes`) untouched. Deduplicated so a peer that
         // sends many messages is recorded once, in first-seen order.
@@ -892,7 +917,7 @@ impl DoubleRatchetSession {
             self.known_remotes.push(sender_address);
         }
 
-        Ok(plaintext)
+        Ok((plaintext, sender_key))
     }
 }
 

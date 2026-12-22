@@ -66,6 +66,63 @@ pub fn decrypt_message_sealed(
     })
 }
 
+/// A decrypted 1:1 message together with the device that sent it, as returned by
+/// [`decrypt_message_sealed_with_sender`].
+#[wasm_bindgen]
+pub struct SealedMessage {
+    plaintext: Vec<u8>,
+    sender_identity_key: Vec<u8>,
+}
+
+#[wasm_bindgen]
+impl SealedMessage {
+    /// The decrypted message.
+    #[wasm_bindgen(getter)]
+    pub fn plaintext(&self) -> Vec<u8> {
+        self.plaintext.clone()
+    }
+
+    /// The sending device's serialized public identity key (33 bytes), as authenticated by the
+    /// ratchet. For a linked device this is that device's own key, not its account's.
+    #[wasm_bindgen(getter)]
+    pub fn sender_identity_key(&self) -> Vec<u8> {
+        self.sender_identity_key.clone()
+    }
+}
+
+impl std::fmt::Debug for SealedMessage {
+    /// Redacted: neither the plaintext nor the key is ever formatted.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("SealedMessage").finish_non_exhaustive()
+    }
+}
+
+/// [`decrypt_message_sealed`], also returning the identity key of the device that sent the
+/// message. One receiver session serves every peer, so this is how the caller learns which peer
+/// a message came from; the key is the one the ratchet authenticated, never a field the sender
+/// wrote. Fails closed: no plaintext and no sender are produced on any error.
+///
+/// # Errors
+///
+/// The same as [`decrypt_message_sealed`]. Never panics.
+#[wasm_bindgen]
+pub fn decrypt_message_sealed_with_sender(
+    session: &mut SessionHandle,
+    sealed: &[u8],
+) -> Result<SealedMessage, WasmError> {
+    block_on(async {
+        session
+            .inner
+            .decrypt_sealed_with_sender(sealed)
+            .await
+            .map(|(plaintext, sender)| SealedMessage {
+                plaintext,
+                sender_identity_key: sender.serialize().to_vec(),
+            })
+            .map_err(sealed_error)
+    })
+}
+
 /// Encrypt `plaintext` once per currently-tracked device, sealing each envelope to its device's
 /// identity key. Returns one [`FanoutEnvelope`] per surviving recipient.
 ///
