@@ -34,6 +34,8 @@ import {
     loadGroupIndex,
     newGroupId,
 } from './group_store';
+import { encodeGroupPayload } from './group_wire';
+import { findFrameSender, openGroupFrame, readGroupPayload, signGroupFrame } from './group_message';
 
 // The state machine and side effects behind GroupConversation.tsx: the Sender
 // Keys group crypto calls (group_create/group_add_member/group_remove_member/
@@ -94,11 +96,13 @@ export interface GroupMessage {
     sentByMe?: boolean;
     // ── GRP-7: sender attribution for received messages ─────────────────
     // Stable identity of the sender of a RECEIVED message: the hex-encoded
-    // public identity key of the group member the envelope's wrapper roster
-    // attributes it to. Undefined for messages sent by the local user, and for
-    // a received message whose sender cannot be uniquely identified from the
-    // roster (fail closed — no attribution rather than a wrong one).
+    // public identity key of the group member whose device signed it. Undefined
+    // for messages sent by the local user, and for messages stored before
+    // group messages were signed.
     senderId?: string;
+    // The ID its author gave a RECEIVED message, under the encryption. With
+    // `senderId` it is how a message delivered twice is recognised.
+    messageId?: string;
     // Short, stable, human-readable label derived from `senderId` (the first
     // four bytes of the sender's public key, hex-encoded) — what the UI shows.
     senderLabel?: string;
@@ -228,30 +232,6 @@ function parseWrapperRoster(envelope: Uint8Array): Uint8Array[] | null {
         pos += sealedLen;
     }
     return roster;
-}
-
-/**
- * The sender of a received envelope: the one known real member whose public
- * key is absent from the roster. `GroupSession::new` ignores the sender's own
- * public key and starts with an empty member list, so a sender addresses every
- * member *except itself* — the sender is exactly the member missing from the
- * roster, while the local user's own key is always present.
- *
- * Returns `null` when that member is not unique (an empty roster, or a sender
- * whose view of the group omits more than one member): fail closed rather than
- * attribute a message to the wrong member.
- */
-function findSenderFromRoster(
-    roster: Uint8Array[],
-    selfPublicBytes: Uint8Array,
-    knownMembers: Array<{ recipientId: string; publicBytes: Uint8Array }>,
-): { recipientId: string; publicBytes: Uint8Array } | null {
-    const candidates = knownMembers.filter(
-        (m) =>
-            !bytesEqual(m.publicBytes, selfPublicBytes) &&
-            !roster.some((key) => bytesEqual(key, m.publicBytes)),
-    );
-    return candidates.length === 1 ? candidates[0] : null;
 }
 
 /**
@@ -431,6 +411,8 @@ export function useGroupConversation({
     // The ID of the open group: its records are stored under this ID (see
     // group_store.ts). Null until a group is loaded or created.
     const activeGroupIdRef = useRef<string | null>(null);
+    // The ID group frames carry while there is no open stored group.
+    const unstoredGroupIdRef = useRef<string | null>(null);
     // Settles once the open group is listed in the stored index. Writes of the
     // group's own records wait for it, so a record is never stored for a group
     // the index does not list.
@@ -839,6 +821,19 @@ export function useGroupConversation({
                     return;
                 }
 
+                // What the seal held must be a group frame signed by the device
+                // it names. Anything else, which includes group mail from a
+                // build that did not sign it, is discarded unread.
+                const frame = openGroupFrame(inner);
+                if (frame === null) {
+                    console.warn('group envelope is not a signed group message; discarded');
+                    setDecryptionWarning(
+                        'A received group message could not be verified and was discarded. ' +
+                        'This may indicate a tampered or corrupted message.',
+                    );
+                    return;
+                }
+
                 // Decrypt — fail closed. A tampered/corrupted envelope throws
                 // here; we surface a warning and never render any plaintext.
 
@@ -847,7 +842,7 @@ export function useGroupConversation({
                 // user's own key is not in it this envelope was not addressed to
                 // us (a non-member's envelope, or a malformed one) — reject it
                 // without producing any plaintext.
-                const roster = parseWrapperRoster(inner);
+                const roster = parseWrapperRoster(frame.ciphertext);
                 const selfPublicBytes = currentSelf.public_bytes();
                 if (!roster || !roster.some((key) => bytesEqual(key, selfPublicBytes))) {
                     console.warn('group envelope is not addressed to this member; discarded');
@@ -856,18 +851,25 @@ export function useGroupConversation({
                     );
                     return;
                 }
-                // Attribute the message to the one known member missing from the
-                // roster (the sender never addresses itself). Ambiguous -> no
-                // attribution, never a wrong one.
-                const sender = findSenderFromRoster(
-                    roster,
-                    selfPublicBytes,
+                // The signature proves which device sent the frame. That device
+                // must be a member's: its primary device, or one on the member's
+                // verified device list.
+                const sender = findFrameSender(
+                    frame.senderKey,
                     knownMembersRef.current,
+                    heldDeviceListsRef.current,
                 );
+                if (sender === null) {
+                    console.warn('group message is not from a member of this group; discarded');
+                    setDecryptionWarning(
+                        'A received group message was not from a member of this group and was discarded.',
+                    );
+                    return;
+                }
 
                 let plaintext: Uint8Array;
                 try {
-                    plaintext = group_decrypt(currentGroup, currentSelf, inner);
+                    plaintext = group_decrypt(currentGroup, currentSelf, frame.ciphertext);
                 } catch (e) {
                     const msg = e instanceof Error ? e.message : String(e);
                     console.warn('group_decrypt failed for picked-up envelope', { error: msg });
@@ -878,22 +880,49 @@ export function useGroupConversation({
                     return;
                 }
 
+                // A member can sign another member's ciphertext as its own, so
+                // the signature does not say who wrote the text. The author
+                // names itself and the group under the encryption; both must
+                // equal the frame's.
+                const payload = readGroupPayload(frame, plaintext);
+                if (payload === null) {
+                    console.warn('group message does not name its sender and group; discarded');
+                    setDecryptionWarning(
+                        'A received group message could not be verified and was discarded. ' +
+                        'This may indicate a tampered or corrupted message.',
+                    );
+                    return;
+                }
+                // The group ID is not compared with the open group yet: until
+                // invitations carry it, each client still numbers its own copy
+                // of a group. The membership check above is what ties the
+                // message to this group.
+
                 // Success: clear any prior warning and append the decrypted message.
                 setDecryptionWarning('');
-                const body = new TextDecoder().decode(plaintext);
-                setMessages((prev) => [
-                    ...prev,
-                    {
-                        id: Math.random().toString(36).slice(2),
-                        plaintext: body,
-                        timestamp: Date.now(),
-                        decryptResults: {},
-                        sentByMe: false,
-                        senderId: sender ? toHex(sender.publicBytes) : undefined,
-                        senderLabel: sender ? shortSenderLabel(sender.publicBytes) : undefined,
-                        groupId: groupFingerprint(knownMembersRef.current),
-                    },
-                ]);
+                const senderId = toHex(sender.publicBytes);
+                // A message this member already delivered is shown once, however
+                // it arrives again (re-sealed, re-signed or replayed) and across
+                // reloads: the message ID is under the encryption and is stored
+                // with the message.
+                setMessages((prev) =>
+                    prev.some((m) => m.messageId === payload.messageId && m.senderId === senderId)
+                        ? prev
+                        : [
+                              ...prev,
+                              {
+                                  id: Math.random().toString(36).slice(2),
+                                  plaintext: payload.text,
+                                  timestamp: Date.now(),
+                                  decryptResults: {},
+                                  sentByMe: false,
+                                  senderId,
+                                  senderLabel: shortSenderLabel(sender.publicBytes),
+                                  messageId: payload.messageId,
+                                  groupId: groupFingerprint(knownMembersRef.current),
+                              },
+                          ],
+                );
             } catch (e) {
                 // NotFound / Expired = empty mailbox, a normal condition. Do not
                 // log, do not show a warning, do not crash.
@@ -986,6 +1015,15 @@ export function useGroupConversation({
                 return;
             }
 
+            // One key, one member. A second member holding a key that is
+            // already in the group could only be a copy of that member's
+            // public bundle published under another ID, and a signed message
+            // must have exactly one member it can be from.
+            if (realMembers.some((m) => bytesEqual(m.publicBytes, identityKey))) {
+                setPeerError('This key already belongs to a member of the group');
+                return;
+            }
+
             const newGroup = group_add_member(group, identityKey);
             const newMember: RealMember = { recipientId: trimmedId, publicBytes: identityKey };
             const updatedMembers = [...realMembers, newMember];
@@ -1053,6 +1091,27 @@ export function useGroupConversation({
     const send = async () => {
         if (!group || !selfIdentity || !input.trim()) return;
         const selfPublicBytes = selfIdentity.public_bytes();
+
+        // The text travels with its author, group and a fresh message ID under
+        // the encryption (see group_wire.ts). Built first, so text that cannot
+        // be sent changes nothing. A group with nowhere to be stored has no ID
+        // of its own and gets one for as long as the page is open. The member
+        // list has no revisions yet, so every message names the first.
+        const frameGroupId = activeGroupIdRef.current ?? (unstoredGroupIdRef.current ??= newGroupId());
+        let plaintextBytes: Uint8Array;
+        try {
+            plaintextBytes = encodeGroupPayload({
+                groupId: frameGroupId,
+                senderKey: selfPublicBytes,
+                messageId: newGroupId(),
+                revision: 1,
+                sentAt: Date.now(),
+                text: input,
+            });
+        } catch {
+            setSendError('This message contains text that cannot be sent');
+            return;
+        }
 
         // ── GF-2: reconcile the roster to the recipient device set ──────────
         // A group message is addressed per device, not per account: the sender
@@ -1206,10 +1265,14 @@ export function useGroupConversation({
             return;
         }
 
-        const plaintextBytes = new TextEncoder().encode(input);
         let ciphertext: Uint8Array;
+        let frame: Uint8Array;
         try {
             ciphertext = group_encrypt(reconciled, selfIdentity, plaintextBytes);
+            // Signed by this device, so a receiver can tell which member's
+            // device sent it: the ciphertext alone can be built by anyone who
+            // knows the members' public keys.
+            frame = signGroupFrame(selfIdentity, frameGroupId, ciphertext);
         } catch (e) {
             // `setGroup` never ran, so the in-memory handle still holds the
             // keys the reconcile evicted. Keep the tracking entries that match
@@ -1251,7 +1314,7 @@ export function useGroupConversation({
         const sealingKeys = sealingKeysByAddress(resolved.recipients);
         const fanout = await fanOutGroupCiphertext({
             plan: planGroupFanout(resolved.recipients),
-            ciphertext,
+            ciphertext: frame,
             // Async so a synchronous seal failure becomes a rejection that
             // `fanOutGroupCiphertext` collects for this device alone.
             send: async (address, bytes) => {

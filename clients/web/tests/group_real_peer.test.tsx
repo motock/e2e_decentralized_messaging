@@ -66,8 +66,11 @@ vi.mock('../../../core/bindings/wasm/pkg/index.js', () => {
     const encryptionMembers = new Map<Uint8Array, Uint8Array[]>();
 
     function generate_identity() {
-        const bytes = new Uint8Array(32);
+        // Shaped like a real identity key: 33 bytes, the type byte, top bit clear.
+        const bytes = new Uint8Array(33);
         crypto.getRandomValues(bytes);
+        bytes[0] = 0x05;
+        bytes[32] &= 0x7f;
         return new IdentityHandle(bytes);
     }
 
@@ -176,6 +179,8 @@ vi.mock('../../../core/bindings/wasm/pkg/index.js', () => {
         group_encrypt,
         group_decrypt,
         seal_for_identity,
+        sign_group_frame: () => new Uint8Array(64),
+        verify_group_frame: () => undefined,
         open_sealed_for_identity,
         derive_safety_number,
         bundle_identity_key_bytes,

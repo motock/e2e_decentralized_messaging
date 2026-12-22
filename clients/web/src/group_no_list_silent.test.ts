@@ -41,6 +41,7 @@ vi.mock('../../../core/bindings/wasm/pkg/index.js', () => ({
     group_from_bytes: mocks.group_from_bytes,
     bundle_identity_key_bytes: mocks.bundle_identity_key_bytes,
     seal_for_identity: mocks.seal_for_identity,
+    sign_group_frame: () => new Uint8Array(64),
     IdentityHandle: class {
         constructor(public bytes: Uint8Array) {}
         public_bytes() {
