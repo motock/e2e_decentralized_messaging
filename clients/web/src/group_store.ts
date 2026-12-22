@@ -1,0 +1,184 @@
+/**
+ * Storage for the groups a client holds.
+ *
+ * A client can be in several groups. Each has a random ID and a name, and is
+ * kept as two records: its state (membership and sender-key ratchet, see
+ * `group_state.ts`) and its message history. One index record lists the groups
+ * and says which is open.
+ *
+ * Everything read here comes back from StorageGate: encrypted at rest, but
+ * still data this process did not produce in this session, so the index is
+ * validated on the way in. An unusable entry is dropped, never repaired by
+ * guessing, and a group ID is checked before it is used to build a record id.
+ */
+
+import type { StorageGate } from './storage';
+
+/** The most groups one client keeps. */
+export const MAX_GROUPS = 64;
+
+/** The longest group name, in characters, after trimming. */
+export const MAX_GROUP_NAME_LENGTH = 64;
+
+/** The name given to the single unnamed group an older build stored. */
+const MIGRATED_GROUP_NAME = 'Group';
+
+const INDEX_STORE = 'session' as const;
+const INDEX_RECORD_ID = 'group-index';
+const STATE_STORE = 'session' as const;
+const MESSAGES_STORE = 'messages' as const;
+
+/** Where builds before the index kept their one group. */
+const LEGACY_STATE_RECORD_ID = 'group-state';
+const LEGACY_MESSAGES_RECORD_ID = 'group-messages';
+
+export interface GroupEntry {
+    /** 32 lowercase hex characters, chosen at random by the group's creator. */
+    id: string;
+    name: string;
+    /** Milliseconds since the epoch; 0 when unknown. */
+    createdAt: number;
+}
+
+export interface GroupIndex {
+    version: 1;
+    groups: GroupEntry[];
+    /** The open group; always one of `groups`, or null when there are none. */
+    activeId: string | null;
+}
+
+const emptyIndex = (): GroupIndex => ({ version: 1, groups: [], activeId: null });
+
+/** A fresh random group ID: 16 random bytes as 32 lowercase hex characters. */
+export function newGroupId(): string {
+    const bytes = crypto.getRandomValues(new Uint8Array(16));
+    return Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('');
+}
+
+export function isGroupId(value: unknown): value is string {
+    return typeof value === 'string' && /^[0-9a-f]{32}$/.test(value);
+}
+
+/**
+ * The name trimmed, or an error. A name is shown to the user and, later, sent
+ * to the people invited, so control characters and line breaks are refused.
+ */
+export function validatedGroupName(raw: unknown): string {
+    if (typeof raw !== 'string') throw new Error('invalid group name');
+    const name = raw.trim();
+    if (name.length === 0 || name.length > MAX_GROUP_NAME_LENGTH) throw new Error('invalid group name');
+    if (/[\u0000-\u001f\u007f]/.test(name)) throw new Error('invalid group name');
+    return name;
+}
+
+/**
+ * Read a stored index, dropping what cannot be used.
+ *
+ * A dropped group costs the user sight of that group; it never points the
+ * client at another group's records, because a group is only reachable through
+ * a well-formed ID that appears once.
+ */
+export function validatedGroupIndex(raw: unknown): GroupIndex {
+    if (typeof raw !== 'object' || raw === null) return emptyIndex();
+    const { version, groups, activeId } = raw as { version?: unknown; groups?: unknown; activeId?: unknown };
+    if (version !== 1 || !Array.isArray(groups)) return emptyIndex();
+
+    const kept: GroupEntry[] = [];
+    const seen = new Set<string>();
+    for (const entry of groups) {
+        if (kept.length === MAX_GROUPS) break;
+        if (typeof entry !== 'object' || entry === null) continue;
+        const { id, name, createdAt } = entry as { id?: unknown; name?: unknown; createdAt?: unknown };
+        if (!isGroupId(id) || seen.has(id)) continue;
+        let validName: string;
+        try {
+            validName = validatedGroupName(name);
+        } catch {
+            continue;
+        }
+        seen.add(id);
+        kept.push({
+            id,
+            name: validName,
+            createdAt: typeof createdAt === 'number' && Number.isSafeInteger(createdAt) && createdAt >= 0 ? createdAt : 0,
+        });
+    }
+
+    const active = isGroupId(activeId) && seen.has(activeId) ? activeId : (kept[0]?.id ?? null);
+    return { version: 1, groups: kept, activeId: active };
+}
+
+/** The id of a group's state record. Throws on a malformed group ID. */
+export function groupStateRecordId(groupId: string): string {
+    if (!isGroupId(groupId)) throw new Error('unknown group');
+    return `group-state:${groupId}`;
+}
+
+/** The id of a group's message-history record. Throws on a malformed group ID. */
+export function groupMessagesRecordId(groupId: string): string {
+    if (!isGroupId(groupId)) throw new Error('unknown group');
+    return `group-messages:${groupId}`;
+}
+
+/**
+ * Move the one group an older build stored under a new ID.
+ *
+ * Order matters if the page closes part-way: the copies are written first and
+ * the index last, so until the index exists the old records are still the
+ * truth and the move simply runs again. The old records are overwritten with
+ * null only after the index is stored, so the ratchet state is never the only
+ * copy in a place nothing reads, and is not kept twice afterwards.
+ */
+async function migrateLegacyGroup(gate: StorageGate): Promise<GroupIndex> {
+    const legacyState = await gate.get(STATE_STORE, LEGACY_STATE_RECORD_ID);
+    if (legacyState === null) return emptyIndex();
+    const legacyMessages = await gate.get(MESSAGES_STORE, LEGACY_MESSAGES_RECORD_ID);
+
+    const group: GroupEntry = { id: newGroupId(), name: MIGRATED_GROUP_NAME, createdAt: Date.now() };
+    await gate.put(STATE_STORE, groupStateRecordId(group.id), legacyState);
+    if (legacyMessages !== null) {
+        await gate.put(MESSAGES_STORE, groupMessagesRecordId(group.id), legacyMessages);
+    }
+    const index: GroupIndex = { version: 1, groups: [group], activeId: group.id };
+    await gate.put(INDEX_STORE, INDEX_RECORD_ID, index);
+
+    await gate.put(STATE_STORE, LEGACY_STATE_RECORD_ID, null);
+    if (legacyMessages !== null) {
+        await gate.put(MESSAGES_STORE, LEGACY_MESSAGES_RECORD_ID, null);
+    }
+    return index;
+}
+
+/**
+ * The groups this client holds. With no index stored yet, a group left by an
+ * older build is moved under a new ID first; a fresh database yields an empty
+ * index and nothing is written.
+ */
+export async function loadGroupIndex(gate: StorageGate): Promise<GroupIndex> {
+    const stored = await gate.get(INDEX_STORE, INDEX_RECORD_ID);
+    if (stored === null) return migrateLegacyGroup(gate);
+    return validatedGroupIndex(stored);
+}
+
+/** Add a group with a fresh ID, make it the open one, and store the index. */
+export async function addGroup(gate: StorageGate, name: string): Promise<{ group: GroupEntry; index: GroupIndex }> {
+    const validName = validatedGroupName(name);
+    const current = await loadGroupIndex(gate);
+    if (current.groups.length >= MAX_GROUPS) throw new Error('too many groups');
+
+    const group: GroupEntry = { id: newGroupId(), name: validName, createdAt: Date.now() };
+    const index: GroupIndex = { version: 1, groups: [...current.groups, group], activeId: group.id };
+    await gate.put(INDEX_STORE, INDEX_RECORD_ID, index);
+    return { group, index };
+}
+
+/** Make a group this client holds the open one, and store that. */
+export async function setActiveGroup(gate: StorageGate, groupId: string): Promise<GroupIndex> {
+    const current = await loadGroupIndex(gate);
+    if (!isGroupId(groupId) || !current.groups.some((group) => group.id === groupId)) {
+        throw new Error('unknown group');
+    }
+    const index: GroupIndex = { ...current, activeId: groupId };
+    await gate.put(INDEX_STORE, INDEX_RECORD_ID, index);
+    return index;
+}
