@@ -259,7 +259,7 @@ describe('MF-2: revoke control is offered only on the primary device', () => {
     test('renders the revoke control when no link record is persisted (device 0)', async () => {
         await openLinkView();
 
-        await waitFor(() => expect(revokeControls()).toHaveLength(2));
+        await waitFor(() => expect(revokeControls()).toHaveLength(1));
         expect(revokeControls()[0]).toHaveAccessibleName(/revoke/i);
     });
 
@@ -268,7 +268,7 @@ describe('MF-2: revoke control is offered only on the primary device', () => {
 
         await openLinkView();
 
-        await waitFor(() => expect(revokeControls()).toHaveLength(2));
+        await waitFor(() => expect(revokeControls()).toHaveLength(1));
     });
 
     test('renders the revoke control for a malformed device id ("2" is not coerced to 2)', async () => {
@@ -278,7 +278,7 @@ describe('MF-2: revoke control is offered only on the primary device', () => {
 
         await openLinkView();
 
-        await waitFor(() => expect(revokeControls()).toHaveLength(2));
+        await waitFor(() => expect(revokeControls()).toHaveLength(1));
     });
 
     test('renders the revoke control when the link record is unreadable', async () => {
@@ -286,7 +286,7 @@ describe('MF-2: revoke control is offered only on the primary device', () => {
 
         await openLinkView();
 
-        await waitFor(() => expect(revokeControls()).toHaveLength(2));
+        await waitFor(() => expect(revokeControls()).toHaveLength(1));
     });
 
     test('a linked device (id 2) never gets the revoke control, before or after the read', async () => {

@@ -498,7 +498,8 @@ export const DeviceLinking: React.FC<DeviceLinkingProps> = (props) => {
                             {deviceList.devices.map((device) => (
                                 <li key={device.deviceId} className="link-devices-item">
                                     <span className="link-devices-id">Device {device.deviceId}</span>
-                                    {onRevokeDevice && (
+                                    {/* Device 0 is the primary; revocation refuses it. */}
+                                    {onRevokeDevice && device.deviceId !== 0 && (
                                         <button
                                             type="button"
                                             className="link-devices-revoke"

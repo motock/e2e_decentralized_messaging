@@ -432,7 +432,7 @@ describe('DL-1: the caller holds every published version', () => {
 // ---------------------------------------------------------------------------
 
 describe('DL-1: a revoke after a link builds on the published version', () => {
-    it('revokes O from the held version-8 bytes and publishes version 9 [A]', async () => {
+    it('revokes A from the held version-8 bytes and publishes version 9 [O]', async () => {
         const { heldRef } = renderCaller();
 
         await enterLinkingCode();
@@ -444,24 +444,24 @@ describe('DL-1: a revoke after a link builds on the published version', () => {
         // `revokeDevice` is mocked: what is under test is the BASE the caller
         // hands it, not the core's own signing.
         revokeMock.mockResolvedValue({
-            signedListBytes: packEntries(9, [DEVICE_A]),
-            deviceList: { version: 9, devices: [DEVICE_A] },
+            signedListBytes: packEntries(9, [OWN_DEVICE]),
+            deviceList: { version: 9, devices: [OWN_DEVICE] },
         });
 
-        fireEvent.click(await screen.findByText('Revoke device 0'));
+        fireEvent.click(await screen.findByText('Revoke device 1'));
 
         await waitFor(() => {
             expect(revokeMock).toHaveBeenCalledTimes(1);
         });
-        // The revoke base is the list the link just published, so the device
-        // linked a moment earlier survives.
+        // The revoke base is the list the link just published, so the revoke
+        // acts on the device linked a moment earlier.
         expect(revokeMock.mock.calls[0][0].currentListBytes).toBe(version8Bytes);
-        expect(revokeMock.mock.calls[0][0].deviceId).toBe(0);
+        expect(revokeMock.mock.calls[0][0].deviceId).toBe(1);
 
         await waitFor(() => {
             expect(heldRef.current.version).toBe(9);
         });
-        expect(deviceIds(heldRef.current.devices)).toEqual([1]);
+        expect(deviceIds(heldRef.current.devices)).toEqual([0]);
     });
 });
 
