@@ -109,6 +109,8 @@ import {
     IdentityHandle,
     GroupHandle,
 } from '../../../core/bindings/wasm/pkg/index.js';
+import { decodeGroupPayload } from '../src/group_wire';
+import { frameCiphertext, groupPayloadBytes, signedGroupFrame, signedGroupMessage } from './signed_group_fixture';
 
 // ── Helpers ────────────────────────────────────────────────────────────────
 
@@ -331,7 +333,7 @@ describe('GroupConversation real send/receive with persistence', () => {
         const peerGroup = group_create(peerIdentity);
         const peerGroupWithSelf = group_add_member(peerGroup, selfPublic);
         const plaintext = 'hello group from peer!';
-        const ciphertext = group_encrypt(peerGroupWithSelf, peerIdentity, new TextEncoder().encode(plaintext));
+        const ciphertext = signedGroupMessage(peerIdentity, peerGroupWithSelf, plaintext);
 
         const transport = makeRelayMockTransport();
         // Simulate the peer sending the ciphertext to self's mailbox.
@@ -386,7 +388,7 @@ describe('GroupConversation real send/receive with persistence', () => {
         // Peer sends a message to self's mailbox.
         const peerGroup = group_create(peerIdentity);
         const peerGroupWithSelf = group_add_member(peerGroup, selfPublic);
-        const ciphertext = group_encrypt(peerGroupWithSelf, peerIdentity, new TextEncoder().encode('persist me!'));
+        const ciphertext = signedGroupMessage(peerIdentity, peerGroupWithSelf, 'persist me!');
 
         const transport = makeRelayMockTransport();
         await transport.sendEnvelope(selfRecipientId, seal_for_identity(selfPublic, ciphertext));
@@ -480,7 +482,7 @@ describe('GroupConversation real send/receive with persistence', () => {
         // Peer encrypts a message.
         const peerGroup = group_create(peerIdentity);
         const peerGroupWithSelf = group_add_member(peerGroup, selfPublic);
-        const ciphertext = group_encrypt(peerGroupWithSelf, peerIdentity, new TextEncoder().encode('secret group plaintext'));
+        const ciphertext = group_encrypt(peerGroupWithSelf, peerIdentity, groupPayloadBytes(peerIdentity, 'secret group plaintext'));
 
         // Tamper with the ciphertext: flip a byte near the end.
         const tampered = new Uint8Array(ciphertext);
@@ -488,7 +490,9 @@ describe('GroupConversation real send/receive with persistence', () => {
         tampered[flipIndex] ^= 0xff;
 
         const transport = makeRelayMockTransport();
-        await transport.sendEnvelope(selfRecipientId, seal_for_identity(selfPublic, tampered));
+        // Signed by the peer after the change, so the frame is accepted and it is
+        // the decryption that fails.
+        await transport.sendEnvelope(selfRecipientId, seal_for_identity(selfPublic, signedGroupFrame(peerIdentity, tampered)));
 
         render(
             <GroupConversation
@@ -531,7 +535,7 @@ describe('GroupConversation real send/receive with persistence', () => {
 
         const peerGroup = group_create(peerIdentity);
         const peerGroupWithSelf = group_add_member(peerGroup, selfPublic);
-        const ciphertext = group_encrypt(peerGroupWithSelf, peerIdentity, new TextEncoder().encode('rapid poll group test'));
+        const ciphertext = signedGroupMessage(peerIdentity, peerGroupWithSelf, 'rapid poll group test');
 
         const transport = makeRelayMockTransport();
         await transport.sendEnvelope(selfRecipientId, seal_for_identity(selfPublic, ciphertext));
@@ -616,9 +620,9 @@ describe('GroupConversation real send/receive with persistence', () => {
         const decrypted = group_decrypt(
             peerGroupWithSelf,
             peerIdentity,
-            open_sealed_for_identity(peerIdentity, sentCiphertext),
+            frameCiphertext(open_sealed_for_identity(peerIdentity, sentCiphertext)),
         );
-        expect(new TextDecoder().decode(decrypted)).toBe('outgoing group msg');
+        expect(decodeGroupPayload(decrypted)?.text).toBe('outgoing group msg');
     });
 
     // ── GRP-4: sender-key ratchet persistence ───
@@ -701,7 +705,7 @@ describe('GroupConversation real send/receive with persistence', () => {
         const call1 = sentCiphertextsTo(transport, peerRecipientId);
         expect(call1.length).toBe(1);
         const c1 = call1[0];
-        const n1 = nonceOf(open_sealed_for_identity(peerIdentity, c1));
+        const n1 = nonceOf(frameCiphertext(open_sealed_for_identity(peerIdentity, c1)));
 
         // The blob persisted after call 1 is the post-send ratchet state.
         const b1 = readPersistedGroupState()!.blob!;
@@ -726,7 +730,7 @@ describe('GroupConversation real send/receive with persistence', () => {
         const call2 = sentCiphertextsTo(transport, peerRecipientId);
         expect(call2.length).toBe(2);
         const c2 = call2[1];
-        const n2 = nonceOf(open_sealed_for_identity(peerIdentity, c2));
+        const n2 = nonceOf(frameCiphertext(open_sealed_for_identity(peerIdentity, c2)));
 
         // The restored session advanced its ratchet: a rewound session would
         // have reused N1, and a freshly rebuilt one would have produced an
@@ -769,7 +773,7 @@ describe('GroupConversation real send/receive with persistence', () => {
         const call3 = sentCiphertextsTo(transport, peerRecipientId);
         expect(call3.length).toBe(3);
         const c3 = call3[2];
-        const n3 = nonceOf(open_sealed_for_identity(peerIdentity, c3));
+        const n3 = nonceOf(frameCiphertext(open_sealed_for_identity(peerIdentity, c3)));
 
         // N3 advanced past N2 (changed, and matches the deterministic
         // continuation of b2) and C3 differs from C2.
@@ -893,7 +897,7 @@ describe('GroupConversation real send/receive with persistence', () => {
 
         const recovered = sentCiphertextsTo(transport, peerRecipientId);
         expect(recovered.length).toBe(sendsBeforeRecovery + 1);
-        const recoveredNonce = nonceOf(open_sealed_for_identity(peerIdentity, recovered[recovered.length - 1]));
+        const recoveredNonce = nonceOf(frameCiphertext(open_sealed_for_identity(peerIdentity, recovered[recovered.length - 1])));
 
         // The send used the restored (advanced) chain position, not the initial
         // one, and matches the deterministic continuation of the seeded blob.
@@ -954,7 +958,7 @@ describe('GroupConversation real send/receive with persistence', () => {
         const selfRecipientId = recipientIdFromPublicBytes(selfPublic);
         const { peerIdentity, peerRecipientId } = await makePeerFixture();
         const peerGroupWithSelf = group_add_member(group_create(peerIdentity), selfPublic);
-        const ciphertext = group_encrypt(peerGroupWithSelf, peerIdentity, new TextEncoder().encode('unsealed group text'));
+        const ciphertext = signedGroupMessage(peerIdentity, peerGroupWithSelf, 'unsealed group text');
 
         const transport = makeRelayMockTransport();
         await transport.sendEnvelope(selfRecipientId, ciphertext);
@@ -973,7 +977,7 @@ describe('GroupConversation real send/receive with persistence', () => {
         const selfRecipientId = recipientIdFromPublicBytes(selfPublic);
         const { peerIdentity, peerRecipientId } = await makePeerFixture();
         const peerGroupWithSelf = group_add_member(group_create(peerIdentity), selfPublic);
-        const ciphertext = group_encrypt(peerGroupWithSelf, peerIdentity, new TextEncoder().encode('misrouted group text'));
+        const ciphertext = signedGroupMessage(peerIdentity, peerGroupWithSelf, 'misrouted group text');
 
         const transport = makeRelayMockTransport();
         await transport.sendEnvelope(

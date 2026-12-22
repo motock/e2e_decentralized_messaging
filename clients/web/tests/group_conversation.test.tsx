@@ -34,8 +34,11 @@ vi.mock('../../../core/bindings/wasm/pkg/index.js', () => {
     const ciphertextKey = (ciphertext: Uint8Array) => Array.from(ciphertext).join(',');
 
     function generate_identity() {
-        const bytes = new Uint8Array(32);
+        // Shaped like a real identity key: 33 bytes, the type byte, top bit clear.
+        const bytes = new Uint8Array(33);
         crypto.getRandomValues(bytes);
+        bytes[0] = 0x05;
+        bytes[32] &= 0x7f;
         return new IdentityHandle(bytes);
     }
 
@@ -153,6 +156,8 @@ vi.mock('../../../core/bindings/wasm/pkg/index.js', () => {
         group_encrypt,
         group_decrypt,
         seal_for_identity,
+        sign_group_frame: () => new Uint8Array(64),
+        verify_group_frame: () => undefined,
         open_sealed_for_identity,
         derive_safety_number,
         group_to_bytes,
@@ -194,6 +199,7 @@ import {
     group_create,
     group_decrypt,
 } from '../../../core/bindings/wasm/pkg/index.js';
+import { decodeGroupFrame, decodeGroupPayload } from '../src/group_wire';
 
 // ── Fixtures ───────────────────────────────────────────────────────────────
 //
@@ -252,8 +258,14 @@ function lastEnvelopeTo(transport: ReturnType<typeof makeTransport>, recipientId
  * enforces forward secrecy from the member set recorded at encryption time, so
  * this throws for a member who was not in the group when the message was sent.
  */
-function decryptAs(memberIdentity: ReturnType<typeof generate_identity>, ciphertext: Uint8Array): string {
-    return new TextDecoder().decode(group_decrypt(group_create(selfIdentity), memberIdentity, ciphertext));
+function decryptAs(memberIdentity: ReturnType<typeof generate_identity>, delivered: Uint8Array): string {
+    // What is delivered is a signed group frame; the text is in the payload
+    // its ciphertext decrypts to.
+    const frame = decodeGroupFrame(delivered);
+    if (frame === null) throw new Error('not a group frame');
+    const payload = decodeGroupPayload(group_decrypt(group_create(selfIdentity), memberIdentity, frame.ciphertext));
+    if (payload === null) throw new Error('not a group payload');
+    return payload.text;
 }
 
 /** Add a peer by recipient ID and wait for its chip to appear. */
@@ -351,6 +363,22 @@ describe('GroupConversation', () => {
 
         // An explicit empty state is rendered instead.
         expect(screen.getByTestId('member-list-empty')).toBeInTheDocument();
+    });
+
+    test('should_refuse_a_second_member_whose_key_a_member_already_holds', async () => {
+        const transport = makeTransport();
+        // Someone published a copy of peer A's public bundle under another ID.
+        transport.lookupPrekey.mockImplementation(async () => peerAPublic);
+        renderGroup(transport);
+        fireEvent.click(await screen.findByTestId('create-group-button'));
+        await waitFor(() => expect(screen.getByTestId('member-list')).toBeInTheDocument());
+        await addPeer(peerAId);
+
+        fireEvent.change(screen.getByTestId('group-peer-id-input'), { target: { value: 'copy-of-peer-a' } });
+        fireEvent.click(screen.getByTestId('add-peer-button'));
+
+        expect(await screen.findByRole('alert')).toHaveTextContent('This key already belongs to a member of the group');
+        expect(screen.queryByTestId('member-copy-of-peer-a')).not.toBeInTheDocument();
     });
 
     test('a removed real peer cannot decrypt a message sent after their removal', async () => {

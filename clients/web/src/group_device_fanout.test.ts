@@ -39,6 +39,7 @@ const mocks = vi.hoisted(() => ({
     group_from_bytes: vi.fn(),
     bundle_identity_key_bytes: vi.fn(),
     seal_for_identity: vi.fn(),
+    sign_group_frame: vi.fn(),
 }));
 
 vi.mock('../../../core/bindings/wasm/pkg/index.js', () => ({
@@ -52,6 +53,7 @@ vi.mock('../../../core/bindings/wasm/pkg/index.js', () => ({
     group_from_bytes: mocks.group_from_bytes,
     bundle_identity_key_bytes: mocks.bundle_identity_key_bytes,
     seal_for_identity: mocks.seal_for_identity,
+    sign_group_frame: mocks.sign_group_frame,
     IdentityHandle: class {
         constructor(public bytes: Uint8Array) {}
         public_bytes() {
@@ -78,6 +80,7 @@ vi.mock('./relay_transport', () => ({
 
 import { packEntries, type DiscoveryTransport } from './discovery';
 import { useGroupConversation } from './useGroupConversation';
+import { decodeGroupFrame } from './group_wire';
 import type { GroupTransport } from './GroupConversation';
 import type { DeviceListEntry } from './Conversation';
 
@@ -110,9 +113,15 @@ function discoveryWith(blobs: Record<string, Uint8Array>): DiscoveryTransport {
 /** The ciphertext `group_encrypt` returns; each device receives it sealed to its own key. */
 const CIPHERTEXT = new Uint8Array([0xaa, 0xbb, 0xcc, 0xdd]);
 
-/** The fake sealed form: the recipient key followed by the inner bytes. */
-const sealedTo = (recipientKey: Uint8Array) =>
-    Array.from(Uint8Array.from([...recipientKey, ...CIPHERTEXT]));
+/**
+ * The fake sealed form is the recipient key followed by the inner bytes. This is
+ * what the mocked seal produced for one device, taken apart again: the key it
+ * was sealed to, and the group ciphertext inside the signed group frame.
+ */
+const unsealed = (sealed: ArrayLike<number> | undefined) => {
+    const bytes = Uint8Array.from(sealed ?? []);
+    return { sealedTo: bytes.slice(0, 33), ciphertext: decodeGroupFrame(bytes.slice(33))?.ciphertext };
+};
 
 interface Harness {
     sent: Array<{ address: string; ciphertext: Uint8Array }>;
@@ -198,6 +207,7 @@ describe('GF-3 group device fan-out', () => {
         mocks.group_add_member.mockImplementation((group: unknown) => group);
         mocks.group_remove_member.mockImplementation((group: unknown) => group);
         mocks.group_encrypt.mockReturnValue(CIPHERTEXT);
+        mocks.sign_group_frame.mockReturnValue(new Uint8Array(64).fill(0x5c));
         mocks.group_to_bytes.mockReturnValue(new Uint8Array([0x01]));
         mocks.bundle_identity_key_bytes.mockReturnValue(key(0xa1));
         mocks.seal_for_identity.mockImplementation((recipientKey: Uint8Array, inner: Uint8Array) =>
@@ -216,8 +226,8 @@ describe('GF-3 group device fan-out', () => {
 
         expect(sent.map((s) => s.address).sort()).toEqual(['alice', 'alice:2']);
         const byAddress = new Map(sent.map((s) => [s.address, Array.from(s.ciphertext)]));
-        expect(byAddress.get('alice')).toEqual(sealedTo(key(0xa1)));
-        expect(byAddress.get('alice:2')).toEqual(sealedTo(key(0xa2)));
+        expect(unsealed(byAddress.get('alice'))).toEqual({ sealedTo: key(0xa1), ciphertext: CIPHERTEXT });
+        expect(unsealed(byAddress.get('alice:2'))).toEqual({ sealedTo: key(0xa2), ciphertext: CIPHERTEXT });
     });
 
     it('calls group_encrypt once and seal_for_identity once per device', async () => {
@@ -231,8 +241,22 @@ describe('GF-3 group device fan-out', () => {
         await runSend({});
 
         for (const call of mocks.seal_for_identity.mock.calls) {
-            expect(Array.from(call[1])).toEqual(Array.from(CIPHERTEXT));
+            expect(decodeGroupFrame(call[1])?.ciphertext).toEqual(CIPHERTEXT);
         }
+    });
+
+    it('seals the same signed frame for every device', async () => {
+        await runSend({});
+
+        const frames = mocks.seal_for_identity.mock.calls.map((call) => Array.from(call[1] as Uint8Array).join(','));
+        expect(new Set(frames).size).toBe(1);
+    });
+
+    it('signs the group ciphertext once per send', async () => {
+        await runSend({});
+
+        expect(mocks.sign_group_frame).toHaveBeenCalledTimes(1);
+        expect(Array.from(mocks.sign_group_frame.mock.calls[0][2])).toEqual(Array.from(CIPHERTEXT));
     });
 
     it('sends nothing to a device whose seal fails, and still sends to the others', async () => {
@@ -256,7 +280,7 @@ describe('GF-3 group device fan-out', () => {
 
         const ownDeliveries = sent.filter((s) => s.address.startsWith('me'));
         expect(ownDeliveries.map((s) => s.address)).toEqual(['me:3']);
-        expect(Array.from(ownDeliveries[0].ciphertext)).toEqual(sealedTo(key(0x13)));
+        expect(unsealed(ownDeliveries[0].ciphertext)).toEqual({ sealedTo: key(0x13), ciphertext: CIPHERTEXT });
     });
 
     it("does not count the sender's own devices as a member in the outcome", async () => {
