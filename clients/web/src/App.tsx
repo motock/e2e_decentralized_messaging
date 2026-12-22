@@ -397,6 +397,13 @@ export default function App({ deviceList: deviceListProp }: { deviceList?: Devic
         };
     }, [identity, sessionGate]);
 
+    // The link record is otherwise read only at start-up (above), so a device
+    // linked in this session reports it here and becomes a linked device at once.
+    const handleLinked = React.useCallback((link: AccountDeviceLink) => {
+        setAccountDeviceLink(link);
+        setCurrentDeviceId(link.deviceId);
+    }, []);
+
     // Retry-with-backoff prekey publish + Connecting/Connected/Unreachable
     // status. The receiver session it produces on success is handed to
     // Conversation's receive loop.
@@ -1037,6 +1044,7 @@ export default function App({ deviceList: deviceListProp }: { deviceList?: Devic
                                                 // "not configured" — the scan
                                                 // path never runs. The bundle is
                                                 // primary-only (see the memo).
+                                                onLinked={handleLinked}
                                                 transport={discoveryTransport}
                                                 identityHandle={identity.handle}
                                                 storageGate={sessionGate}
