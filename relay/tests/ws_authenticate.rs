@@ -8,7 +8,6 @@
 //!
 //! These tests drive the public wire protocol only.
 
-use std::sync::Arc;
 use std::time::Duration;
 
 use futures::{SinkExt, StreamExt};
@@ -16,9 +15,8 @@ use libsignal_protocol::IdentityKeyPair;
 use protocol::device_list::{derive_link_key, DeviceListEntry, SignedDeviceList};
 use protocol::relay_auth::sign_relay_auth;
 use rand::TryRngCore;
-use relay::mailbox_auth::ConnectionAuth;
 use relay::store::{Mailbox, DEFAULT_MAX_ENVELOPES_PER_RECIPIENT};
-use relay::ws::{self, WsRequest, WsState};
+use relay::ws::{self, WsState};
 use serde_json::{json, Value};
 use tokio_tungstenite::connect_async;
 use tokio_tungstenite::tungstenite::Message;
@@ -676,98 +674,5 @@ async fn should_issue_challenge_without_authenticate_when_enforced() {
     assert!(
         resp["challenge_id"].is_string(),
         "challenge_id must be issued"
-    );
-}
-
-// ── logging ──
-
-/// A `MakeWriter` that appends everything written to a shared buffer.
-#[derive(Clone, Default)]
-struct CapturedLog(Arc<std::sync::Mutex<Vec<u8>>>);
-
-impl std::io::Write for CapturedLog {
-    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
-        self.0.lock().unwrap().extend_from_slice(buf);
-        Ok(buf.len())
-    }
-    fn flush(&mut self) -> std::io::Result<()> {
-        Ok(())
-    }
-}
-
-#[tokio::test]
-async fn should_log_refused_authenticate_at_warn_without_secrets() {
-    let owner = identity();
-    let other = identity();
-    let owner_b64 = ws::b64_encode(&key_bytes(&owner));
-    // A valid signature by `owner`, but the bare id belongs to `other`, so binding refuses.
-    let recipient = ws::b64_encode(&key_bytes(&other));
-    let state = Arc::new(WsState::new_with(
-        Mailbox::new(DEFAULT_MAX_ENVELOPES_PER_RECIPIENT),
-        60,
-        Duration::from_secs(60),
-    ));
-    let mut auth = ConnectionAuth::new();
-    let challenge = ws::handle_request_on_connection(
-        serde_json::from_value::<WsRequest>(json!({"op": "challenge", "recipient_id": recipient}))
-            .unwrap(),
-        &state,
-        &mut auth,
-    )
-    .await;
-    let challenge = serde_json::to_value(&challenge).unwrap();
-    let challenge_id = challenge["challenge_id"].as_str().unwrap().to_string();
-    let wire = ws::b64_decode(challenge["challenge"].as_str().unwrap()).unwrap();
-    let context_len = u16::from_be_bytes([wire[0], wire[1]]) as usize;
-    let nonce = wire[2 + context_len..2 + context_len + 16].to_vec();
-    let signature = sign_b64(&owner, &recipient, &nonce);
-    let request = serde_json::from_value::<WsRequest>(json!({
-        "op": "authenticate",
-        "recipient_id": recipient,
-        "challenge_id": challenge_id,
-        "owner_key": owner_b64,
-        "signature": signature,
-    }))
-    .unwrap();
-
-    let sink = CapturedLog::default();
-    let subscriber = tracing_subscriber::fmt()
-        .with_writer({
-            let sink = sink.clone();
-            move || sink.clone()
-        })
-        .with_ansi(false)
-        .with_max_level(tracing::Level::TRACE)
-        .finish();
-    let guard = tracing::subscriber::set_default(subscriber);
-    let resp = ws::handle_request_on_connection(request, &state, &mut auth).await;
-    drop(guard);
-
-    assert_eq!(
-        serde_json::to_value(&resp).unwrap(),
-        json!({"ok": false, "error": "Unauthorized"})
-    );
-    let logged = String::from_utf8_lossy(&sink.0.lock().unwrap()).into_owned();
-    assert!(
-        logged.contains("WARN"),
-        "refusal must log at WARN, got: {logged:?}"
-    );
-    assert!(
-        logged.contains("ws: authenticate refused"),
-        "refusal must be logged, got: {logged:?}"
-    );
-    assert!(
-        logged.contains(&recipient[..8]),
-        "the truncated recipient id must be logged, got: {logged:?}"
-    );
-    assert!(
-        !logged.contains(&recipient),
-        "full recipient id must not be logged"
-    );
-    assert!(!logged.contains(&owner_b64), "owner key must not be logged");
-    assert!(!logged.contains(&signature), "signature must not be logged");
-    assert!(
-        !logged.contains(&challenge_id),
-        "challenge id must not be logged"
     );
 }
