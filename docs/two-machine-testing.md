@@ -358,10 +358,18 @@ notice of having been added.
   day after the client stops using it. A contact who lists that relay ahead of
   the ones you still use delivers to it, sees "Sent", and you never receive the
   message. Tell your contacts when you change relays.
+- **Newly linked devices.** A contact's client fetches your device list when
+  your recipient ID is entered, and keeps it for as long as the page stays
+  open. A contact who already has your conversation open keeps sending to the
+  devices they knew about; a device you link later starts receiving their
+  messages once they reload or enter your ID again. A message sent in the
+  moment right after an ID is entered, before the list has arrived, reaches
+  the primary device only.
 - **What CI checks in a real browser.** `clients/web/scripts/browser_smoke.mjs`
-  covers a message each way, a second new contact, a reload and a three-person
-  group. Device linking, backup, safety-number verification and several relays
-  are not checked there.
+  covers a message each way, a second new contact, a reload, a three-person
+  group, and linking a second device that then receives the first message sent
+  to the account. Backup, safety-number verification in a direct conversation,
+  device revocation and several relays are not checked there.
 
 ---
 
