@@ -54,90 +54,15 @@ vi.mock('../src/backup', () => {
     };
 });
 
-// ── Mock BrowserStorage ────────────────────────────────────────────────────
+// ── Storage ────────────────────────────────────────────────────────────────
 
-// We need a mock that simulates the IndexedDB kv store with cursor access.
-// The mock stores key→Uint8Array pairs in an internal Map.
-// Use vi.hoisted so the factory is available when vi.mock runs.
+// The panel reads and writes the app's own encrypted database, so these tests
+// run the real StorageGate over fake-indexeddb. Only the per-browser storage
+// key is pinned.
 
-const { MockBrowserStorage, getKvData } = vi.hoisted(() => {
-    const kvData = new Map<string, Uint8Array>();
-
-    class MockBrowserStorage {
-        private db: any;
-
-        constructor(public password: string) {
-            this.db = {
-                transaction: () => ({
-                    objectStore: () => ({
-                        openCursor: () => {
-                            const entries = Array.from(kvData.entries());
-                            let idx = 0;
-                            const req = {
-                                result: null as any,
-                                onerror: null as any,
-                                onsuccess: null as any,
-                            };
-                            setTimeout(() => {
-                                const advance = () => {
-                                    if (idx < entries.length) {
-                                        const [key, value] = entries[idx];
-                                        req.result = {
-                                            key,
-                                            value,
-                                            continue: () => {
-                                                idx++;
-                                                setTimeout(advance, 0);
-                                            },
-                                        };
-                                    } else {
-                                        req.result = null;
-                                    }
-                                    req.onsuccess && req.onsuccess();
-                                };
-                                advance();
-                            }, 0);
-                            return req;
-                        },
-                        clear: () => {
-                            kvData.clear();
-                            const req = { onerror: null as any, onsuccess: null as any };
-                            setTimeout(() => req.onsuccess && req.onsuccess(), 0);
-                            return req;
-                        },
-                        put: (value: Uint8Array, key: string) => {
-                            kvData.set(key, value);
-                            const req = { onerror: null as any, onsuccess: null as any };
-                            setTimeout(() => req.onsuccess && req.onsuccess(), 0);
-                            return req;
-                        },
-                    }),
-                }),
-            };
-        }
-
-        async open() { return Promise.resolve(); }
-
-        async setItem<T>(key: string, value: T): Promise<void> {
-            const json = JSON.stringify(value);
-            const blob = new TextEncoder().encode(json);
-            kvData.set(key, blob);
-        }
-
-        async getItem<T>(key: string): Promise<T | null> {
-            const blob = kvData.get(key);
-            if (!blob) return null;
-            const text = new TextDecoder().decode(blob);
-            return JSON.parse(text) as T;
-        }
-    }
-
-    return { MockBrowserStorage, getKvData: () => kvData };
-});
-
-vi.mock('../src/browser_storage', () => {
-    return { BrowserStorage: MockBrowserStorage };
-});
+vi.mock('../src/storage_key', () => ({
+    getStorageKey: () => new Uint8Array(32).fill(7),
+}));
 
 // ── Mock URL.createObjectURL / revokeObjectURL ─────────────────────────────
 
@@ -148,6 +73,7 @@ let lastDownloadedFilename: string | null = null;
 beforeEach(() => {
     lastDownloadedUrl = null;
     lastDownloadedFilename = null;
+    (globalThis as any).indexedDB = new IDBFactory();
     mockExportBackup.mockReset();
     mockImportBackup.mockReset();
 
@@ -170,26 +96,36 @@ beforeEach(() => {
     });
 });
 
+import { IDBFactory } from 'fake-indexeddb';
 import { BackupPanel } from '../src/BackupPanel';
-import { BrowserStorage } from '../src/browser_storage';
+import { StorageGate } from '../src/storage';
+
+/** A gate on the database the panel itself opens. */
+async function openAppStorage(): Promise<StorageGate> {
+    const gate = new StorageGate({
+        indexedDB: globalThis.indexedDB,
+        keyBytes: new Uint8Array(32).fill(7),
+    });
+    await gate.open();
+    return gate;
+}
 
 describe('BackupPanel UI', () => {
     test('renders passphrase input as type=password', () => {
-        render(<BackupPanel storagePassword="test" />);
+        render(<BackupPanel />);
         const input = screen.getByPlaceholderText('Passphrase');
         expect(input).toHaveAttribute('type', 'password');
     });
 
     test('export calls exportBackup and triggers download', async () => {
-        // Pre-populate mock storage so collectKeyedRecords has data to export.
-        const storage = new BrowserStorage('test');
-        await storage.open();
-        await storage.setItem('identity', { id: 'abc', value: 42 });
+        // Pre-populate storage so the export has data to read.
+        const storage = await openAppStorage();
+        await storage.put('identity', 'self', { id: 'abc', value: 42 });
 
         const mockBlob = new Uint8Array([1, 2, 3, 4, 5]);
         mockExportBackup.mockResolvedValue(mockBlob);
 
-        render(<BackupPanel storagePassword="test" />);
+        render(<BackupPanel />);
 
         const passInput = screen.getByPlaceholderText('Passphrase') as HTMLInputElement;
         fireEvent.change(passInput, { target: { value: 'my-passphrase' } });
@@ -207,7 +143,7 @@ describe('BackupPanel UI', () => {
     });
 
     test('export without passphrase shows error', async () => {
-        render(<BackupPanel storagePassword="test" />);
+        render(<BackupPanel />);
         const exportBtn = screen.getByText('Export Backup');
         await act(async () => {
             fireEvent.click(exportBtn);
@@ -217,14 +153,13 @@ describe('BackupPanel UI', () => {
 
     test('import with wrong passphrase shows error and does not overwrite state', async () => {
         // Set up existing state
-        const storage = new BrowserStorage('test');
-        await storage.open();
-        await storage.setItem('identity', { id: 'existing', value: 'preserved' });
+        const storage = await openAppStorage();
+        await storage.put('identity', 'self', { id: 'existing', value: 'preserved' });
 
         // Mock importBackup to fail with DecryptionFailed
         mockImportBackup.mockRejectedValue(new MockBackupError('DecryptionFailed'));
 
-        render(<BackupPanel storagePassword="test" />);
+        render(<BackupPanel />);
 
         const passInput = screen.getByPlaceholderText('Passphrase') as HTMLInputElement;
         fireEvent.change(passInput, { target: { value: 'wrong-pass' } });
@@ -246,12 +181,12 @@ describe('BackupPanel UI', () => {
         });
 
         // Verify existing state is untouched
-        const identity = await storage.getItem<any>('identity');
+        const identity = await storage.get('identity', 'self');
         expect(identity).toEqual({ id: 'existing', value: 'preserved' });
     });
 
     test('import without file shows error', async () => {
-        render(<BackupPanel storagePassword="test" />);
+        render(<BackupPanel />);
 
         const passInput = screen.getByPlaceholderText('Passphrase') as HTMLInputElement;
         fireEvent.change(passInput, { target: { value: 'pass' } });
@@ -268,7 +203,7 @@ describe('BackupPanel UI', () => {
         const { BackupError, BackupErrorKind } = await import('../src/backup');
         mockImportBackup.mockRejectedValue(new BackupError(BackupErrorKind.Tampered));
 
-        render(<BackupPanel storagePassword="test" />);
+        render(<BackupPanel />);
 
         const passInput = screen.getByPlaceholderText('Passphrase') as HTMLInputElement;
         fireEvent.change(passInput, { target: { value: 'pass' } });

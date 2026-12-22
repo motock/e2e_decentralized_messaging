@@ -1,25 +1,10 @@
 // @vitest-environment jsdom
-import { vi } from 'vitest';
-import { render, screen } from '@testing-library/react';
-import { BackupPanel } from '../src/BackupPanel';
 import { getStoragePassword } from '../src/storage_key';
 
-// Mock BrowserStorage to capture constructor argument
-vi.mock('../src/browser_storage', () => {
-  return {
-    BrowserStorage: class {
-      constructor(password: string) {
-        (globalThis as any).__lastBrowserStoragePassword = password;
-      }
-    },
-  };
-});
-
-test('BackupPanel does not use hardcoded default literal for storage key', () => {
-  render(<BackupPanel storagePassword={getStoragePassword()} />);
-  const pwd = (globalThis as any).__lastBrowserStoragePassword;
-  expect(pwd).not.toBe('default');
-});
+// The panel no longer takes a storage password: it opens the app database with
+// the persisted storage key itself. That it uses that key, and not a fixed
+// one, is pinned in backup_panel_app_storage.test.tsx
+// ("should_fail_the_export_when_the_stored_data_cannot_be_decrypted").
 
 test('different persisted keys produce different derived passwords', () => {
   // Ensure localStorage is clear
