@@ -1,14 +1,20 @@
 /**
  * BackupPanel — UI for encrypted backup export (download) and import (upload).
  *
- * Export: reads all records from the BrowserStorage layer, encrypts them under
- * a user-supplied passphrase using the backup format (src/backup.ts), and
- * triggers a browser file download.
+ * Export: reads and decrypts every record the app keeps in its encrypted
+ * database (identity, sessions, prekeys, messages), encrypts them under a
+ * user-supplied passphrase using the backup format (src/backup.ts), and
+ * triggers a browser file download. The records are decrypted first because
+ * the database key never leaves this browser: a backup still sealed under it
+ * could not be opened anywhere else.
  *
- * Import: reads a user-selected file, decrypts it under the passphrase, and
- * restores the records into the BrowserStorage layer. Import is atomic —
- * on any failure (corrupted file, wrong passphrase, different identity), no
- * records are written and existing state is preserved.
+ * Import: reads a user-selected file, decrypts it under the passphrase, asks
+ * for confirmation, and replaces the database contents, re-encrypted under
+ * this browser's own database key. Import is atomic — on any failure
+ * (corrupted file, wrong passphrase, malformed record, no identity) nothing
+ * is written and existing state is preserved. The caller is told when a
+ * restore lands (`onRestored`) so it can reload: the running app still holds
+ * the identity it started with.
  *
  * Security notes:
  *  - The passphrase is never logged or persisted beyond the input field's
@@ -18,7 +24,8 @@
  */
 
 import React, { useRef, useState } from 'react';
-import { BrowserStorage } from './browser_storage';
+import { StorageGate, type StoredRecord, type StoreName } from './storage';
+import { getStorageKey } from './storage_key';
 import {
     exportBackup,
     importBackup,
@@ -27,91 +34,55 @@ import {
 } from './backup';
 import './BackupPanel.css';
 
-/**
- * Collect all key→value pairs from the `kv` store as serialized records.
- * Each record is a JSON-encoded {key, value} object converted to bytes.
- * This preserves the key association so import can restore the exact mapping.
- */
-async function collectKeyedRecords(storage: BrowserStorage): Promise<Uint8Array[]> {
-    const db = (storage as any).db as IDBDatabase | undefined;
-    if (!db) throw new Error('storage not opened');
+const BACKUP_STORES: readonly StoreName[] = ['identity', 'session', 'prekey', 'messages'];
 
-    return new Promise<Uint8Array[]>((resolve, reject) => {
-        const tx = db.transaction(['kv'], 'readonly');
-        const store = tx.objectStore('kv');
-        const req = store.openCursor();
-        const records: Uint8Array[] = [];
+const IMPORT_CONFIRMATION =
+    "Importing replaces this browser's identity, sessions and messages with the backup's. This cannot be undone. Continue?";
 
-        req.onerror = () => reject(req.error || new Error('read failed'));
-        req.onsuccess = () => {
-            const cursor = req.result;
-            if (cursor) {
-                const key = cursor.key as string;
-                const value = cursor.value as Uint8Array;
-                // Serialize as {key, value: base64} to preserve the key→blob mapping.
-                // The value is already an encrypted Uint8Array (iv ‖ ciphertext).
-                const entry = JSON.stringify({
-                    k: key,
-                    v: Array.from(value),
-                });
-                records.push(new TextEncoder().encode(entry));
-                cursor.continue();
-            } else {
-                if (records.length === 0) {
-                    reject(new Error('no data to export'));
-                    return;
-                }
-                resolve(records);
-            }
-        };
-    });
+/** Open the database the app itself reads and writes. */
+async function openAppStorage(): Promise<StorageGate> {
+    const gate = new StorageGate({ indexedDB: globalThis.indexedDB, keyBytes: getStorageKey() });
+    await gate.open();
+    return gate;
+}
+
+/** Serialize each stored record as a JSON `{s, k, v}` object in bytes. */
+function encodeRecords(records: StoredRecord[]): Uint8Array[] {
+    return records.map((record) =>
+        new TextEncoder().encode(JSON.stringify({ s: record.store, k: record.id, v: record.value })),
+    );
 }
 
 /**
- * Restore key→value pairs into the `kv` store atomically.
- * Each record is a JSON-encoded {k, v} object.
+ * Parse every backup record before anything is written. One record that does
+ * not parse, or a backup with no identity, rejects the whole import.
  */
-async function restoreKeyedRecords(
-    storage: BrowserStorage,
-    records: Uint8Array[],
-): Promise<void> {
-    const db = (storage as any).db as IDBDatabase | undefined;
-    if (!db) throw new Error('storage not opened');
-
-    // Parse all records first — if any fail to parse, we abort before
-    // touching the database. This is the "validate before write" pattern
-    // that ensures no partial overwrite on failure.
-    const entries: { k: string; v: Uint8Array }[] = [];
+function decodeRecords(records: Uint8Array[]): StoredRecord[] {
+    const decoded: StoredRecord[] = [];
     for (const record of records) {
+        let obj: { s?: unknown; k?: unknown; v?: unknown } | null;
         try {
-            const text = new TextDecoder().decode(record);
-            const obj = JSON.parse(text);
-            if (typeof obj.k !== 'string' || !Array.isArray(obj.v)) {
-                throw new Error('invalid record format');
-            }
-            entries.push({ k: obj.k, v: new Uint8Array(obj.v) });
+            obj = JSON.parse(new TextDecoder().decode(record));
         } catch {
             throw new Error('invalid record format');
         }
-    }
-
-    return new Promise<void>((resolve, reject) => {
-        const tx = db.transaction(['kv'], 'readwrite');
-        const store = tx.objectStore('kv');
-
-        // Clear existing, then write all new entries in the same transaction.
-        const clearReq = store.clear();
-        clearReq.onerror = () => reject(clearReq.error || new Error('clear failed'));
-
-        for (const entry of entries) {
-            const putReq = store.put(entry.v, entry.k);
-            putReq.onerror = () => reject(putReq.error || new Error('write failed'));
+        if (
+            obj === null ||
+            typeof obj !== 'object' ||
+            typeof obj.s !== 'string' ||
+            !BACKUP_STORES.includes(obj.s as StoreName) ||
+            typeof obj.k !== 'string' ||
+            obj.k === '' ||
+            obj.v === undefined
+        ) {
+            throw new Error('invalid record format');
         }
-
-        tx.oncomplete = () => resolve();
-        tx.onerror = () => reject(tx.error || new Error('transaction failed'));
-        tx.onabort = () => reject(tx.error || new Error('transaction aborted'));
-    });
+        decoded.push({ store: obj.s as StoreName, id: obj.k, value: obj.v });
+    }
+    if (!decoded.some((record) => record.store === 'identity')) {
+        throw new Error('backup holds no identity');
+    }
+    return decoded;
 }
 
 /** Trigger a browser file download for the given blob bytes. */
@@ -145,11 +116,14 @@ function readFileAsBytes(file: File): Promise<Uint8Array> {
 }
 
 export interface BackupPanelProps {
-    /** Password for the BrowserStorage instance (the at-rest encryption key source). */
-    storagePassword: string;
+    /**
+     * Called once after an import has replaced the stored data. The running
+     * app still holds the previous identity, so the caller should reload.
+     */
+    onRestored?: () => void;
 }
 
-export const BackupPanel: React.FC<BackupPanelProps> = ({ storagePassword }) => {
+export const BackupPanel: React.FC<BackupPanelProps> = ({ onRestored }) => {
     const [passphrase, setPassphrase] = useState('');
     const [status, setStatus] = useState('');
     const [busy, setBusy] = useState(false);
@@ -163,10 +137,10 @@ export const BackupPanel: React.FC<BackupPanelProps> = ({ storagePassword }) => 
         setBusy(true);
         setStatus('Preparing backup…');
         try {
-            const storage = new BrowserStorage(storagePassword);
-            await storage.open();
-            const records = await collectKeyedRecords(storage);
-            const blob = await exportBackup(passphrase, records);
+            const storage = await openAppStorage();
+            const stored = await storage.exportAll();
+            if (stored.length === 0) throw new Error('no data to export');
+            const blob = await exportBackup(passphrase, encodeRecords(stored));
             const date = new Date().toISOString().slice(0, 10);
             downloadBackup(blob, `encrypted-backup-${date}.ecb`);
             setStatus('Backup downloaded successfully.');
@@ -199,13 +173,20 @@ export const BackupPanel: React.FC<BackupPanelProps> = ({ storagePassword }) => 
 
             // Decrypt and validate the entire backup BEFORE touching storage.
             // importBackup is atomic — it either returns all records or throws.
-            const records = await importBackup(passphrase, bytes);
+            const records = decodeRecords(await importBackup(passphrase, bytes));
+
+            // Asked only once the backup is known to be usable, and before
+            // anything is overwritten.
+            if (!window.confirm(IMPORT_CONFIRMATION)) {
+                setStatus('Import cancelled.');
+                return;
+            }
 
             setStatus('Restoring into local storage…');
-            const storage = new BrowserStorage(storagePassword);
-            await storage.open();
-            await restoreKeyedRecords(storage, records);
+            const storage = await openAppStorage();
+            await storage.replaceAll(records);
             setStatus('Backup restored successfully.');
+            onRestored?.();
         } catch (e) {
             if (e instanceof BackupError) {
                 setStatus(e.message);

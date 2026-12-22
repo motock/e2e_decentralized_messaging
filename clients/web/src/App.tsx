@@ -21,7 +21,7 @@ import {
 import * as wasmBindings from '../../../core/bindings/wasm/pkg/index.js';
 import { SealGlyph } from './design/SealGlyph';
 import { StorageGate } from './storage';
-import { getStorageKey, getStoragePassword } from './storage_key';
+import { getStorageKey } from './storage_key';
 import {
     loadOrGenerateIdentity,
     recipientIdToPublicBytes,
@@ -1075,7 +1075,9 @@ export default function App({ deviceList: deviceListProp }: { deviceList?: Devic
                                         )}
                                     </SafetyNumberErrorBoundary>
                                 )}
-                                {view === 'backup' && <BackupPanel storagePassword={getStoragePassword()} />}
+                                {view === 'backup' && (
+                                    <BackupPanel onRestored={() => window.location.reload()} />
+                                )}
                             </div>
                             {view === 'direct' && (
                                 <aside className="trust-drawer" aria-label="Conversation trust">
