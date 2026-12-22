@@ -68,7 +68,7 @@ import {
     bundle_identity_key_bytes,
     seal_for_identity,
 } from '../../../core/bindings/wasm/pkg/index.js';
-import { signedGroupMessage } from './signed_group_fixture';
+import { groupPayloadBytes, signedGroupFrame, signedGroupMessage } from './signed_group_fixture';
 
 // ── Helpers ────────────────────────────────────────────────────────────────
 
@@ -402,5 +402,145 @@ describe('GRP-7 boundary cases', () => {
         expect(within(rowFor('partial message')).getByTestId(/^send-status-/)).toHaveTextContent(
             'sent to 2 of 3',
         );
+    });
+});
+
+describe('signed group messages', () => {
+    /**
+     * Self with two members, m1 and m2, in the open group. Each member's own
+     * group session addresses self and the other member, as its client would.
+     */
+    async function groupOfThree() {
+        const self = generate_identity();
+        const selfPublic = self.public_bytes();
+        const selfRecipientId = recipientIdFromPublicBytes(selfPublic);
+        const m1 = generate_identity();
+        const m2 = generate_identity();
+        const m1Id = recipientIdFromPublicBytes(m1.public_bytes());
+        const m2Id = recipientIdFromPublicBytes(m2.public_bytes());
+        prekeyBundles[m1Id] = generate_prekey_bundle(m1);
+        prekeyBundles[m2Id] = generate_prekey_bundle(m2);
+        const m1Group = group_add_member(group_add_member(group_create(m1), selfPublic), m2.public_bytes());
+        const transport = await renderGroupWithPeers(self, selfRecipientId, [m1Id, m2Id]);
+        /** Put `inner` in self's mailbox, sealed to self, and let one poll run. */
+        const deliver = async (inner: Uint8Array) => {
+            await transport.sendEnvelope(selfRecipientId, seal_for_identity(selfPublic, inner));
+            await tick(5000);
+        };
+        return { selfPublic, m1, m2, m1Group, deliver };
+    }
+
+    test('should_show_a_signed_message_from_a_member', async () => {
+        const { m1, m1Group, deliver } = await groupOfThree();
+
+        await deliver(signedGroupMessage(m1, m1Group, 'signed by m1'));
+
+        expect(within(rowFor('signed by m1')).getByText(shortLabel(m1.public_bytes()))).toBeInTheDocument();
+    });
+
+    test('should_discard_a_signed_message_from_someone_who_is_not_a_member', async () => {
+        const { selfPublic, deliver } = await groupOfThree();
+        const outsider = generate_identity();
+        const outsiderGroup = group_add_member(group_create(outsider), selfPublic);
+
+        await deliver(signedGroupMessage(outsider, outsiderGroup, 'outsider text'));
+
+        expect(screen.queryByText('outsider text')).not.toBeInTheDocument();
+        expect(screen.getByRole('alert')).toHaveTextContent(/not from a member of this group/i);
+    });
+
+    test('should_discard_group_mail_from_a_member_that_is_not_signed', async () => {
+        const { m1, m1Group, deliver } = await groupOfThree();
+
+        await deliver(group_encrypt(m1Group, m1, groupPayloadBytes(m1, 'unsigned text')));
+
+        expect(screen.queryByText('unsigned text')).not.toBeInTheDocument();
+        expect(screen.getByRole('alert')).toHaveTextContent(/could not be verified/i);
+    });
+
+    test('should_discard_a_message_whose_signature_was_changed', async () => {
+        const { m1, m1Group, deliver } = await groupOfThree();
+        const frame = signedGroupMessage(m1, m1Group, 'bad signature text');
+        // Byte 51 is the first byte of the signature (see group_wire.ts).
+        frame[51] ^= 0x01;
+
+        await deliver(frame);
+
+        expect(screen.queryByText('bad signature text')).not.toBeInTheDocument();
+        expect(screen.getByRole('alert')).toHaveTextContent(/could not be verified/i);
+    });
+
+    test('should_discard_a_message_signed_for_another_group_than_its_text_names', async () => {
+        const { m1, m1Group, deliver } = await groupOfThree();
+        const ciphertext = group_encrypt(m1Group, m1, groupPayloadBytes(m1, 'moved text'));
+
+        await deliver(signedGroupFrame(m1, ciphertext, 'ffeeddccbbaa99887766554433221100'));
+
+        expect(screen.queryByText('moved text')).not.toBeInTheDocument();
+        expect(screen.getByRole('alert')).toHaveTextContent(/could not be verified/i);
+    });
+
+    test('should_discard_one_member_text_signed_by_another_member', async () => {
+        const { m1, m2, m1Group, deliver } = await groupOfThree();
+        // m1 wrote and encrypted the text; m2 passes it on under its own signature.
+        const ciphertext = group_encrypt(m1Group, m1, groupPayloadBytes(m1, 'written by m1'));
+
+        await deliver(signedGroupFrame(m2, ciphertext));
+
+        expect(screen.queryByText('written by m1')).not.toBeInTheDocument();
+        expect(screen.getByRole('alert')).toHaveTextContent(/could not be verified/i);
+    });
+
+    test('should_discard_signed_group_mail_whose_text_has_no_payload_header', async () => {
+        const { m1, m1Group, deliver } = await groupOfThree();
+        const ciphertext = group_encrypt(m1Group, m1, new TextEncoder().encode('bare text'));
+
+        await deliver(signedGroupFrame(m1, ciphertext));
+
+        expect(screen.queryByText('bare text')).not.toBeInTheDocument();
+        expect(screen.getByRole('alert')).toHaveTextContent(/could not be verified/i);
+    });
+
+    test('should_show_a_message_once_when_it_is_delivered_twice', async () => {
+        const { m1, m1Group, deliver } = await groupOfThree();
+        const frame = signedGroupMessage(m1, m1Group, 'delivered twice');
+
+        // Sealing is randomized, so the two envelopes differ byte for byte.
+        await deliver(frame);
+        await deliver(frame);
+
+        expect(screen.getAllByText('delivered twice')).toHaveLength(1);
+    });
+
+    test('should_show_a_message_once_when_its_payload_is_encrypted_and_signed_again', async () => {
+        const { m1, m1Group, deliver } = await groupOfThree();
+        const payload = groupPayloadBytes(m1, 'encrypted twice');
+
+        // The same message ID under two different ciphertexts.
+        await deliver(signedGroupFrame(m1, group_encrypt(m1Group, m1, payload)));
+        await deliver(signedGroupFrame(m1, group_encrypt(m1Group, m1, payload)));
+
+        expect(screen.getAllByText('encrypted twice')).toHaveLength(1);
+    });
+
+    test('should_show_both_messages_when_two_members_use_the_same_message_id', async () => {
+        const { selfPublic, m1, m2, m1Group, deliver } = await groupOfThree();
+        const m2Group = group_add_member(group_add_member(group_create(m2), selfPublic), m1.public_bytes());
+        const messageId = '0f1e2d3c4b5a69788796a5b4c3d2e1f0';
+
+        await deliver(signedGroupFrame(m1, group_encrypt(m1Group, m1, groupPayloadBytes(m1, 'from m1', { messageId }))));
+        await deliver(signedGroupFrame(m2, group_encrypt(m2Group, m2, groupPayloadBytes(m2, 'from m2', { messageId }))));
+
+        expect(screen.getByText('from m1')).toBeInTheDocument();
+        expect(screen.getByText('from m2')).toBeInTheDocument();
+    });
+
+    test('should_show_two_messages_with_the_same_text_from_one_member', async () => {
+        const { m1, m1Group, deliver } = await groupOfThree();
+
+        await deliver(signedGroupMessage(m1, m1Group, 'same words'));
+        await deliver(signedGroupMessage(m1, m1Group, 'same words'));
+
+        expect(screen.getAllByText('same words')).toHaveLength(2);
     });
 });
