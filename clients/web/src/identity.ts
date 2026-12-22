@@ -76,6 +76,32 @@ export function recipientIdFromPublicBytes(publicBytes: Uint8Array): string {
     return bytesToBase64(publicBytes);
 }
 
+/** Length of a serialized public identity key: a type byte and 32 key bytes. */
+const PUBLIC_IDENTITY_KEY_LEN = 33;
+
+/**
+ * The identity key a recipient ID names: the inverse of {@link recipientIdFromPublicBytes}.
+ *
+ * Returns `null` for anything that is not exactly the base64 of 33 bytes: a partly typed
+ * id, a linked-device address (`id:N`), surrounding whitespace, or free text. The bytes
+ * are not checked to be a valid curve point; verifying a signature against them does that.
+ *
+ * @param recipientId text entered as a peer's recipient ID
+ * @returns the 33-byte public identity key, or `null`
+ */
+export function recipientIdToPublicBytes(recipientId: string): Uint8Array | null {
+    let binary: string;
+    try {
+        binary = atob(recipientId);
+    } catch {
+        // Not base64, so not a recipient ID. Expected while an id is being typed.
+        return null;
+    }
+    if (binary.length !== PUBLIC_IDENTITY_KEY_LEN) return null;
+    const bytes = Uint8Array.from(binary, (ch) => ch.charCodeAt(0));
+    return recipientIdFromPublicBytes(bytes) === recipientId ? bytes : null;
+}
+
 /* ------------------------------------------------------------------ */
 /* PersistedIdentity                                                   */
 /* ------------------------------------------------------------------ */
