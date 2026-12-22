@@ -86,11 +86,11 @@ type ViewId = 'direct' | 'group' | 'link' | 'backup';
 // props so App.tsx does not have to import the wasm pkg directly.
 type GroupIdentity = NonNullable<React.ComponentProps<typeof GroupConversation>['identity']>;
 
-const NAV_ITEMS: { id: ViewId; label: string; title: string; subtitle: string }[] = [
-    { id: 'direct', label: 'Direct', title: 'Direct message', subtitle: 'One-to-one, Double Ratchet' },
-    { id: 'group', label: 'Group', title: 'Group conversation', subtitle: 'Sender Keys group crypto' },
-    { id: 'link', label: 'Link', title: 'Link a device', subtitle: 'QR code + safety-number confirmation' },
-    { id: 'backup', label: 'Backup', title: 'Encrypted backup', subtitle: 'Passphrase-protected export / import' },
+const NAV_ITEMS: { id: ViewId; label: string; hint: string; title: string; subtitle: string }[] = [
+    { id: 'direct', label: 'Direct', hint: 'One person', title: 'Direct message', subtitle: 'One person, end-to-end encrypted' },
+    { id: 'group', label: 'Group', hint: 'Several people', title: 'Group conversation', subtitle: 'Several people, end-to-end encrypted' },
+    { id: 'link', label: 'Link', hint: 'Add another device to this account', title: 'Link a device', subtitle: 'Add another device to this account' },
+    { id: 'backup', label: 'Backup', hint: 'Save or restore this identity', title: 'Encrypted backup', subtitle: 'Save or restore this identity with a passphrase' },
 ];
 
 // DR-6b: revocation support for the account's linked devices, inlined here
@@ -909,14 +909,6 @@ export default function App({ deviceList: deviceListProp }: { deviceList?: Devic
                 <Banner />
                 <div className="shell-body">
                     <nav className="rail" aria-label="Sections">
-                        <div className="rail-identity">
-                            {recipientId ? (
-                                <SealGlyph value={recipientId} size={40} title="Your identity seal" />
-                            ) : (
-                                <div style={{ width: 40, height: 40 }} />
-                            )}
-                            <span className="rail-identity-label">You</span>
-                        </div>
                         {recipientId && (
                             <div className="rail-recipient-id">
                                 <button
@@ -925,13 +917,42 @@ export default function App({ deviceList: deviceListProp }: { deviceList?: Devic
                                     onClick={handleCopyRecipientId}
                                     title="Copy your recipient ID"
                                 >
-                                    <code>{recipientId}</code>
+                                    <SealGlyph value={recipientId} size={40} tone="paper" title="Your identity seal" />
+                                    <span className="rail-recipient-id-title">
+                                        Your ID
+                                        <span className="rail-recipient-id-hint">
+                                            Share it so people can message you
+                                        </span>
+                                    </span>
+                                    {/* Groups of four for reading aloud; the text
+                                        content is still the exact ID. */}
+                                    <code>
+                                        {(recipientId.match(/.{1,4}/g) ?? []).map((group, index) => (
+                                            <span key={index}>{group}</span>
+                                        ))}
+                                    </code>
                                     <span className="rail-recipient-id-copy-label">
                                         {copied ? 'Copied!' : 'Copy'}
                                     </span>
                                 </button>
                             </div>
                         )}
+                        <div className="rail-nav">
+                            {NAV_ITEMS.map((item) => (
+                                <button
+                                    key={item.id}
+                                    type="button"
+                                    className="rail-nav-item"
+                                    aria-current={view === item.id ? 'page' : undefined}
+                                    // The hint is drawn by CSS from this attribute so the
+                                    // button's own text stays the bare section name.
+                                    data-hint={item.hint}
+                                    onClick={() => setView(item.id)}
+                                >
+                                    {item.label}
+                                </button>
+                            ))}
+                        </div>
                         <RelayConnectionPanel
                             status={conn.status}
                             error={conn.error}
@@ -940,19 +961,6 @@ export default function App({ deviceList: deviceListProp }: { deviceList?: Devic
                             onRelayUrlChange={handleRelayUrlChange}
                             onRetry={conn.retry}
                         />
-                        <div className="rail-nav">
-                            {NAV_ITEMS.map((item) => (
-                                <button
-                                    key={item.id}
-                                    type="button"
-                                    className="rail-nav-item"
-                                    aria-current={view === item.id ? 'page' : undefined}
-                                    onClick={() => setView(item.id)}
-                                >
-                                    {item.label}
-                                </button>
-                            ))}
-                        </div>
                     </nav>
                     <div className="shell-main">
                         <header className="view-header">
