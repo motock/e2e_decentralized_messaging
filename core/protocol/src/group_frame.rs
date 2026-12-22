@@ -77,6 +77,18 @@ pub fn sign_group_frame(
 ///
 /// A successful result proves which key signed. It does not prove that key belongs to a member
 /// of the group: the caller must check `sender_key` against the group's verified device lists.
+///
+/// What the caller must still do:
+///
+/// - **Replay.** A valid frame verifies every time it is delivered, so the receiver must
+///   deduplicate.
+/// - **Deduplicate on the content, not the signature.** One frame has more than one valid
+///   signature encoding, so key the check on sender key, group ID and a hash of the ciphertext,
+///   never on the signature or the whole frame.
+/// - **Authorship.** A group ciphertext is not bound to its author: a member can sign another
+///   member's ciphertext as their own and it verifies. The signature says who delivered the
+///   frame. To prove who wrote the text, the sender's key and the group ID must also be inside
+///   the encrypted payload and compared after decryption.
 pub fn verify_group_frame(
     sender_key: &[u8],
     group_id: &[u8],
@@ -88,6 +100,11 @@ pub fn verify_group_frame(
         return Err(GroupFrameError::BadSenderKey);
     }
     let key = IdentityKey::decode(sender_key).map_err(|_| GroupFrameError::BadSenderKey)?;
+    // A key outside the prime-order subgroup (for example the all-zero point) has signatures
+    // anyone can produce without a private key. No honest device generates one.
+    if !key.public_key().is_canonical() {
+        return Err(GroupFrameError::BadSenderKey);
+    }
     if signature.len() != GROUP_FRAME_SIGNATURE_LEN {
         return Err(GroupFrameError::BadSignature);
     }
