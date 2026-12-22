@@ -230,7 +230,7 @@ describe('group payload', () => {
     });
 
     test('should_carry_the_text_as_utf8_after_the_header', () => {
-        const bytes = encodeGroupPayload({ ...PAYLOAD, text: 'café' });
+        const bytes = encodeGroupPayload({ ...PAYLOAD, text: 'caf\u00e9' });
 
         expect(Array.from(bytes.subarray(78))).toEqual([0x63, 0x61, 0x66, 0xc3, 0xa9]);
     });
@@ -240,7 +240,7 @@ describe('group payload', () => {
     });
 
     test('should_keep_a_byte_order_mark_at_the_start_of_the_text', () => {
-        expect(decodeGroupPayload(encodeGroupPayload({ ...PAYLOAD, text: '﻿hi' }))?.text).toBe('﻿hi');
+        expect(decodeGroupPayload(encodeGroupPayload({ ...PAYLOAD, text: '\ufeffhi' }))?.text).toBe('\ufeffhi');
     });
 
     test('should_carry_the_highest_revision', () => {
