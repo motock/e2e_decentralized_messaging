@@ -82,6 +82,12 @@ export interface DeviceLinkingProps {
         devices: DeviceListEntry[],
     ) => void;
     /**
+     * Called once this device has been linked and its link record saved, so the
+     * caller can act as a linked device (poll the account mailbox, drop the
+     * primary-only controls) without a reload. OPTIONAL.
+     */
+    onLinked?: (link: { accountHandle: string; deviceId: number }) => void;
+    /**
      * MD-15: the safety number this device must compare out-of-band with the
      * other device before the link is authorised. OPTIONAL — without it no
      * safety-number panel renders, so existing render sites that pass only
@@ -299,6 +305,7 @@ export interface DeviceLinkingHandshake {
 export function useDeviceLinkingHandshake({
     localIdentityKey,
     onOwnListPublished,
+    onLinked,
     safetyNumber,
     onConfirm,
     transport,
@@ -828,6 +835,10 @@ export function useDeviceLinkingHandshake({
                 accountHandle: pendingLink.accountHandle,
                 deviceId: pendingLink.deviceId,
                 signedListBytesBase64: bytesToBase64(pendingLink.signedListBytes),
+            });
+            onLinked?.({
+                accountHandle: pendingLink.accountHandle,
+                deviceId: pendingLink.deviceId,
             });
             setPendingLink(null);
             setState({
