@@ -55,6 +55,7 @@
 import * as wasm from '../../../core/bindings/wasm/pkg/index.js';
 import type { IdentityHandle } from '../../../core/bindings/wasm/pkg/index.js';
 import { ensureWasmInit } from './wasm_init';
+import { recipientIdFromPublicBytes } from './identity';
 import {
     publishSignedDeviceList,
     toConversationDeviceList,
@@ -146,7 +147,10 @@ export interface BuildAndPublishLinkedListResult {
     safetyNumber: string;
     /** Relay lookup handle the new device's bundle was published under. */
     linkKey: string;
-    /** The new device's prekey bundle, as fetched from the relay. */
+    /**
+     * The bundle of the new device's linking handshake session, fetched from under the
+     * link key. Only for encrypting the link response; it is not the bundle in the list.
+     */
     newDeviceBundle: Uint8Array;
     /**
      * The full entry set that was signed and published — device 0 plus every
@@ -206,10 +210,12 @@ function assertFresh(currentVersion: number, heldVersion: number | null): void {
  *  2. derive the link key and fetch the bundle published under it;
  *  3. require the bundle's identity key to byte-match the QR key — throw on any
  *     difference, before signing or publishing;
+ *     then fetch the bundle the new device receives its mail with, from under
+ *     its own recipient id, and hold it to the same identity check;
  *  4. take the entries from the *verified* current list, or seed device 0 from
  *     the primary's own key and bundle when there is no list yet;
  *  5. reject if the new identity key is already in the list (device 0 included);
- *  6. append the new device at `nextDeviceId(entries)`;
+ *  6. append the new device, with its everyday bundle, at `nextDeviceId(entries)`;
  *  7. sign at `(current version or 0) + 1` with the primary's private bytes;
  *  8. publish the signed blob under `accountHandle`.
  *
@@ -248,6 +254,19 @@ export async function buildAndPublishLinkedList(
     const bundleIdentityKey = wasm.bundle_identity_key_bytes(newDeviceBundle);
     if (!bytesEqual(bundleIdentityKey, newDeviceIdentityKey)) {
         throw new Error('link request: bundle identity key does not match the scanned key');
+    }
+
+    // The bundle under the link key belongs to a session the new device made only for this
+    // handshake. Senders fan out to the bundle in the list, and the device decrypts its mail
+    // with its everyday session, so the list carries that session's bundle: the one the
+    // device publishes under its own recipient id. No fallback to the handshake bundle.
+    const everydayBundle = await transport.lookupPrekey(
+        recipientIdFromPublicBytes(newDeviceIdentityKey),
+    );
+    if (!bytesEqual(wasm.bundle_identity_key_bytes(everydayBundle), newDeviceIdentityKey)) {
+        throw new Error(
+            'link request: everyday bundle identity key does not match the scanned key',
+        );
     }
 
     const primaryPublicBytes = primaryIdentityHandle.public_bytes();
@@ -296,7 +315,7 @@ export async function buildAndPublishLinkedList(
     const deviceId = nextDeviceId(entries);
     const nextEntries: DeviceListEntryInput[] = [
         ...entries,
-        { deviceId, identityKey: newDeviceIdentityKey, bundleBytes: newDeviceBundle },
+        { deviceId, identityKey: newDeviceIdentityKey, bundleBytes: everydayBundle },
     ];
 
     // 7. Sign the complete list at the next version.
