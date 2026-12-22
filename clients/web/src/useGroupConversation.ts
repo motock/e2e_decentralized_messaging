@@ -27,6 +27,13 @@ import {
     validatedHeldDeviceLists,
     type PersistedGroupState,
 } from './group_state';
+import {
+    addGroup,
+    groupMessagesRecordId,
+    groupStateRecordId,
+    loadGroupIndex,
+    newGroupId,
+} from './group_store';
 
 // The state machine and side effects behind GroupConversation.tsx: the Sender
 // Keys group crypto calls (group_create/group_add_member/group_remove_member/
@@ -150,9 +157,10 @@ const NO_DISCOVERY: DiscoveryTransport = {
     lookupDiscovery: async () => null,
 };
 
-const GROUP_STORE = 'session' as const;const GROUP_RECORD_ID = 'group-state';
+const GROUP_STORE = 'session' as const;
 const GROUP_MESSAGES_STORE = 'messages' as const;
-const GROUP_MESSAGES_ID = 'group-messages';
+/** The name a group gets until the user can choose one. */
+const DEFAULT_GROUP_NAME = 'Group';
 
 /** Byte-wise equality for two public identity keys. */
 function bytesEqual(a: Uint8Array, b: Uint8Array): boolean {
@@ -420,6 +428,13 @@ export function useGroupConversation({
         return next;
     };
     const gateRef = useRef<StorageGate | undefined>(storageGate);
+    // The ID of the open group: its records are stored under this ID (see
+    // group_store.ts). Null until a group is loaded or created.
+    const activeGroupIdRef = useRef<string | null>(null);
+    // Settles once the open group is listed in the stored index. Writes of the
+    // group's own records wait for it, so a record is never stored for a group
+    // the index does not list.
+    const groupListedRef = useRef<Promise<void>>(Promise.resolve());
     // Track whether we've attempted to load persisted state so we don't
     // overwrite it with an empty group on the first render.
     const loadedRef = useRef(false);
@@ -522,8 +537,20 @@ export function useGroupConversation({
                     gateRef.current = undefined;
                 }
                 try {
-                    const persisted = storeOpen
-                        ? ((await gate.get(GROUP_STORE, GROUP_RECORD_ID)) as
+                    // Which group is open. An index that cannot be read leaves
+                    // no open group, so nothing below reads or overwrites a
+                    // record that may belong to one.
+                    activeGroupIdRef.current = storeOpen
+                        ? (await loadGroupIndex(gate)).activeId
+                        : null;
+                } catch (e) {
+                    console.error('Failed to load the group list', e);
+                    activeGroupIdRef.current = null;
+                }
+                const activeGroupId = activeGroupIdRef.current;
+                try {
+                    const persisted = storeOpen && activeGroupId
+                        ? ((await gate.get(GROUP_STORE, groupStateRecordId(activeGroupId))) as
                               | PersistedGroupState
                               | null)
                         : null;
@@ -622,8 +649,8 @@ export function useGroupConversation({
                 // Load persisted group messages (if any) so history survives
                 // a page reload — matching Conversation.tsx's message persistence.
                 try {
-                    const persistedMsgs = storeOpen
-                        ? ((await gate.get(GROUP_MESSAGES_STORE, GROUP_MESSAGES_ID)) as
+                    const persistedMsgs = storeOpen && activeGroupId
+                        ? ((await gate.get(GROUP_MESSAGES_STORE, groupMessagesRecordId(activeGroupId))) as
                               | GroupMessage[]
                               | null)
                         : null;
@@ -665,7 +692,11 @@ export function useGroupConversation({
         // there is nothing to persist and nothing was lost, so this is not a
         // failure and must not block a send.
         if (!gate || !loadedRef.current) return true;
+        // No open group means no record to write to. With a group handle in
+        // hand that is a failure, not a no-op: its state would be lost.
+        const activeGroupId = activeGroupIdRef.current;
         const handle = groupHandle !== undefined ? groupHandle : groupRef.current;
+        if (!activeGroupId) return !handle;
         try {
             const state: PersistedGroupState = {
                 members: members.map((m) => ({
@@ -706,7 +737,8 @@ export function useGroupConversation({
                     ],
                 );
             }
-            await gate.put(GROUP_STORE, GROUP_RECORD_ID, state);
+            await groupListedRef.current;
+            await gate.put(GROUP_STORE, groupStateRecordId(activeGroupId), state);
             return true;
         } catch (e) {
             console.error('Failed to persist group state', e);
@@ -720,9 +752,11 @@ export function useGroupConversation({
     useEffect(() => {
         if (!messagesLoadedRef.current) return;
         const gate = gateRef.current;
-        if (!gate) return;
+        const activeGroupId = activeGroupIdRef.current;
+        if (!gate || !activeGroupId) return;
         gate.open()
-            .then(() => gate.put(GROUP_MESSAGES_STORE, GROUP_MESSAGES_ID, messages))
+            .then(() => groupListedRef.current)
+            .then(() => gate.put(GROUP_MESSAGES_STORE, groupMessagesRecordId(activeGroupId), messages))
             .catch((e) => console.error('Failed to persist group messages', e));
     }, [messages]);
 
@@ -890,6 +924,19 @@ export function useGroupConversation({
     const createGroup = () => {
         if (!selfIdentity) return;
         const newGroup = group_create(selfIdentity);
+        // The ID is chosen here, not by the store, so the group's records have
+        // somewhere to go from this moment on; listing it in the index is the
+        // first write, and every later write of this group waits for it.
+        const gate = gateRef.current;
+        // A listed group with nothing loaded (it never got a member) is reused,
+        // so creating again does not pile up empty groups in the list.
+        const isReusingListedGroup = activeGroupIdRef.current !== null && !groupRef.current;
+        if (gate && loadedRef.current && !isReusingListedGroup) {
+            const groupId = newGroupId();
+            activeGroupIdRef.current = groupId;
+            groupListedRef.current = addGroup(gate, DEFAULT_GROUP_NAME, groupId).then(() => undefined);
+            groupListedRef.current.catch(() => {});
+        }
         setGroup(newGroup);
         setRealMembers([]);
         setMessages([]);
