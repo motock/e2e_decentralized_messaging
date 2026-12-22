@@ -8,4 +8,5 @@ pub mod device_list;
 pub mod fanout;
 pub mod group;
 pub mod group_frame;
+pub mod group_id;
 pub mod relay_auth;
