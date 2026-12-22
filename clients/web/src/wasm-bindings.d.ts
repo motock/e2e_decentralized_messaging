@@ -107,7 +107,19 @@ declare module '*/core/bindings/wasm/pkg/index.js' {
     handle: FanoutHandle,
     plaintext: Uint8Array,
   ): FanoutEnvelope[];
- 
+
+  export function sign_group_frame(
+    identity: IdentityHandle,
+    groupId: Uint8Array,
+    ciphertext: Uint8Array,
+  ): Uint8Array;
+  export function verify_group_frame(
+    senderKey: Uint8Array,
+    groupId: Uint8Array,
+    ciphertext: Uint8Array,
+    signature: Uint8Array,
+  ): void;
+
  export function derive_safety_number(
    localIdentityKey: Uint8Array,
    remoteIdentityKey: Uint8Array,
