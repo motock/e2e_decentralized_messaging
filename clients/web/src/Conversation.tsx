@@ -207,6 +207,7 @@ export const Conversation: React.FC<ConversationProps> = ({
     const [sending, setSending] = useState(false);
     const [decryptionWarning, setDecryptionWarning] = useState<string>('');
     const [persistenceWarning, setPersistenceWarning] = useState<string | null>(null);
+    const [mailboxRefusedWarning, setMailboxRefusedWarning] = useState<string | null>(null);
     const loadedRef = React.useRef(false);
     // Live sender-side sessions for the peers this component talks to, keyed by
     // peer id. A SessionHandle is serializable (session_to_bytes/session_from_bytes)
@@ -330,6 +331,7 @@ export const Conversation: React.FC<ConversationProps> = ({
             if (cancelled) return;
             if (pollInFlightRef.current) return; // skip overlapping poll
             pollInFlightRef.current = true;
+            let polledLinkedMailbox = false;
             try {
                 await ensureWasmInit();
 
@@ -354,9 +356,13 @@ export const Conversation: React.FC<ConversationProps> = ({
                         ? `${accountHandle}:${deviceId}`
                         : identity!.recipientId;
 
+                // Set before the pickup so the catch below knows which kind of
+                // mailbox the relay refused.
+                polledLinkedMailbox = receiveAddress !== identity!.recipientId;
                 const picked = await transportRef.current.pickupEnvelope(
                     receiveAddress,
                 );
+                setMailboxRefusedWarning(null);
 
                 // ── Envelope-kind routing (GRP-6, out-of-band) ──────────────
                 // The kind travels as a sibling field of the relay's
@@ -432,7 +438,20 @@ export const Conversation: React.FC<ConversationProps> = ({
                 // NotFound / Expired = empty mailbox, a normal condition. Do not
                 // log, do not show a warning, do not crash.
                 const msg = describeError(e);
-                if (msg === 'NotFound' || msg === 'Expired') return;
+                if (msg === 'NotFound' || msg === 'Expired') {
+                    setMailboxRefusedWarning(null);
+                    return;
+                }
+                // The relay serves a linked device's mailbox only while the
+                // account's signed device list names that device. A refusal
+                // here is how a revoked device finds out, so say it on screen as
+                // well as in the log line below.
+                if (msg === 'Unauthorized' && polledLinkedMailbox) {
+                    setMailboxRefusedWarning(
+                        'The relay refused this device\'s mailbox. This device may have been ' +
+                        'removed from the account. Link it again to keep receiving messages.',
+                    );
+                }
                 // Unexpected transport errors: log at warn level (not error — the
                 // loop retries on the next interval) but do not crash the UI.
                 console.warn('pickup_envelope poll failed', { error: msg });
@@ -726,6 +745,9 @@ export const Conversation: React.FC<ConversationProps> = ({
             )}
             {persistenceWarning && (
                 <p className="thread-warning" role="alert">{persistenceWarning}</p>
+            )}
+            {mailboxRefusedWarning && (
+                <p className="thread-warning" role="alert">{mailboxRefusedWarning}</p>
             )}
             {status && <p className="thread-status">{status}</p>}
         </div>
