@@ -53,6 +53,8 @@ use protocol::group::{GroupMember, GroupSession};
 
 mod device_list;
 pub use device_list::*;
+mod group_frame;
+pub use group_frame::*;
 mod relay_auth;
 pub use relay_auth::*;
 mod sealed;
