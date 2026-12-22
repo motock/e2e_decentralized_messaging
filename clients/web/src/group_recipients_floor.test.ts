@@ -556,7 +556,7 @@ describe('useGroupConversation send path — GF-2 reconciliation', () => {
         });
 
         // The reconciled roster AND the applied floor were persisted.
-        const stateWrite = gate.writes.find((w) => w.id === 'group-state');
+        const stateWrite = gate.writes.find((w) => w.id.startsWith('group-state:'));
         expect(stateWrite).toBeDefined();
         const persisted = stateWrite!.value as {
             deviceListVersions?: Array<[string, number]>;
@@ -617,7 +617,7 @@ describe('useGroupConversation send path — GF-2 reconciliation', () => {
         expect(addedKeys.some((k) => sameKey(k, idKey(0x09)))).toBe(false);
 
         // The floor never regresses below 7, in memory or on disk.
-        const lastWrite = [...gate.writes].reverse().find((w) => w.id === 'group-state');
+        const lastWrite = [...gate.writes].reverse().find((w) => w.id.startsWith('group-state:'));
         const persisted = lastWrite!.value as { deviceListVersions?: Array<[string, number]> };
         expect(persisted.deviceListVersions).toEqual([['member-b', 7]]);
     });
@@ -668,7 +668,7 @@ describe('useGroupConversation send path — GF-2 reconciliation', () => {
         expect(encryptedRoster().some((key) => sameKey(key, idKey(0x03)))).toBe(true);
 
         // ...and it is still tracked for a later genuine revocation.
-        const lastWrite = [...gate.writes].reverse().find((w) => w.id === 'group-state');
+        const lastWrite = [...gate.writes].reverse().find((w) => w.id.startsWith('group-state:'));
         const persisted = lastWrite!.value as {
             rosterDeviceKeys?: Array<[string, number[]]>;
         };
@@ -797,7 +797,7 @@ describe('useGroupConversation send path — GF-2 reconciliation', () => {
 
         // The linked device was added to the roster and remembered, so the
         // eviction below can find it even though the roster cannot be listed.
-        const trackedWrite = [...gate.writes].reverse().find((w) => w.id === 'group-state');
+        const trackedWrite = [...gate.writes].reverse().find((w) => w.id.startsWith('group-state:'));
         const trackedState = trackedWrite!.value as {
             rosterDeviceKeys?: Array<[string, number[]]>;
         };
@@ -822,7 +822,7 @@ describe('useGroupConversation send path — GF-2 reconciliation', () => {
         expect(removedKeys.some((key) => sameKey(key, idKey(0x03)))).toBe(true);
 
         // The tracked set no longer remembers a key for that handle.
-        const afterRemoval = [...gate.writes].reverse().find((w) => w.id === 'group-state');
+        const afterRemoval = [...gate.writes].reverse().find((w) => w.id.startsWith('group-state:'));
         const persisted = afterRemoval!.value as {
             rosterDeviceKeys?: Array<[string, number[]]>;
         };
@@ -882,7 +882,7 @@ describe('useGroupConversation send path — GF-2 reconciliation', () => {
         expect(removedKeys.some((key) => sameKey(key, selfBytes))).toBe(false);
 
         // The eviction is durable: the tracked set no longer carries the key.
-        const lastWrite = [...gate.writes].reverse().find((w) => w.id === 'group-state');
+        const lastWrite = [...gate.writes].reverse().find((w) => w.id.startsWith('group-state:'));
         const persisted = lastWrite!.value as {
             rosterDeviceKeys?: Array<[string, number[]]>;
         };
@@ -1043,7 +1043,7 @@ describe('useGroupConversation send path — GF-2 reconciliation', () => {
             await view.result.current.send();
         });
 
-        const persistedRecord = [...gate.writes].reverse().find((w) => w.id === 'group-state')!
+        const persistedRecord = [...gate.writes].reverse().find((w) => w.id.startsWith('group-state:'))!
             .value;
         view.unmount();
 
@@ -1057,7 +1057,7 @@ describe('useGroupConversation send path — GF-2 reconciliation', () => {
             }),
             open: async () => {},
             get: async (_store: string, id: string) =>
-                id === 'group-state' ? persistedRecord : null,
+                id.startsWith('group-state') ? persistedRecord : null,
         };
         const selfBytes = idKey(0x01);
         const identity = { public_bytes: () => selfBytes } as never;
@@ -1123,7 +1123,7 @@ describe('useGroupConversation send path — GF-2 reconciliation', () => {
             await view.result.current.send();
         });
 
-        const persistedRecord = [...gate.writes].reverse().find((w) => w.id === 'group-state')!
+        const persistedRecord = [...gate.writes].reverse().find((w) => w.id.startsWith('group-state:'))!
             .value as { deviceLists?: unknown };
         // The verified contents were cached beside the floor.
         expect(persistedRecord.deviceLists).toBeDefined();
@@ -1137,7 +1137,7 @@ describe('useGroupConversation send path — GF-2 reconciliation', () => {
             }),
             open: async () => {},
             get: async (_store: string, id: string) =>
-                id === 'group-state' ? persistedRecord : null,
+                id.startsWith('group-state') ? persistedRecord : null,
         };
         const selfBytes = idKey(0x01);
         const identity = { public_bytes: () => selfBytes } as never;

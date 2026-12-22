@@ -214,7 +214,9 @@ afterEach(() => {
 /** Read the persisted group-state record from the mock StorageGate store. */
 function readPersistedGroupState(): { members?: unknown[]; blob?: number[] } | undefined {
     const store = (MockStorageGate as unknown as { __store: Map<string, unknown> }).__store;
-    return store.get('group-state') as { members?: unknown[]; blob?: number[] } | undefined;
+    const recordId = [...store.keys()].find((id) => id.startsWith('group-state:'));
+    if (recordId === undefined) return undefined;
+    return store.get(recordId) as { members?: unknown[]; blob?: number[] } | undefined;
 }
 
 /** Seed the persisted group-state record that the next mount will load. */
@@ -672,7 +674,7 @@ describe('GroupConversation real send/receive with persistence', () => {
         // The write went through the encrypted StorageGate.
         expect(putSpy).toHaveBeenCalledWith(
             'session',
-            'group-state',
+            expect.stringMatching(/^group-state:[0-9a-f]{32}$/),
             expect.objectContaining({ blob: expect.any(Array) }),
         );
         // The persisted roster matches the real members the component knows.

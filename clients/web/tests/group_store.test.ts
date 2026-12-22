@@ -345,6 +345,32 @@ describe('addGroup', () => {
         expect(await gate.exportAll()).toEqual([]);
     });
 
+    test('should_use_the_id_the_caller_chose', async () => {
+        const gate = await openGate();
+
+        const { group, index } = await addGroup(gate, 'Book club', ID_A);
+
+        expect(group.id).toBe(ID_A);
+        expect(index.activeId).toBe(ID_A);
+    });
+
+    test('should_reject_a_malformed_chosen_id_and_store_nothing', async () => {
+        const gate = await openGate();
+
+        await expect(addGroup(gate, 'Book club', 'group-state')).rejects.toThrow('unknown group');
+
+        expect(await gate.exportAll()).toEqual([]);
+    });
+
+    test('should_reject_a_chosen_id_that_is_already_listed', async () => {
+        const gate = await openGate();
+        const first = await addGroup(gate, 'Book club', ID_A);
+
+        await expect(addGroup(gate, 'Family', ID_A)).rejects.toThrow('group already exists');
+
+        expect(await loadGroupIndex(gate)).toEqual(first.index);
+    });
+
     test('should_reject_a_group_beyond_the_maximum_and_keep_the_index_unchanged', async () => {
         const gate = await openGate();
         const groups = Array.from({ length: MAX_GROUPS }, (_, i) => ({

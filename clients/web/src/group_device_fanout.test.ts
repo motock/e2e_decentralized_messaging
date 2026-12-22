@@ -329,7 +329,7 @@ describe('GF-3 group device fan-out', () => {
         expect(mocks.group_encrypt).toHaveBeenCalledTimes(1);
         // Two session writes per send: the pre-encrypt roster/floor save and the
         // post-encrypt ratchet-position save. Neither is per device.
-        const sessionWrites = gate.put.mock.calls.filter((call) => call[1] === 'group-state');
+        const sessionWrites = gate.put.mock.calls.filter((call) => String(call[1]).startsWith('group-state:'));
         expect(sessionWrites).toHaveLength(2);
     });
 

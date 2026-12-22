@@ -160,13 +160,24 @@ export async function loadGroupIndex(gate: StorageGate): Promise<GroupIndex> {
     return validatedGroupIndex(stored);
 }
 
-/** Add a group with a fresh ID, make it the open one, and store the index. */
-export async function addGroup(gate: StorageGate, name: string): Promise<{ group: GroupEntry; index: GroupIndex }> {
+/**
+ * Add a group, make it the open one, and store the index.
+ *
+ * The ID is fresh unless the caller already chose one: a caller that must act
+ * on the group before this resolves picks the ID with `newGroupId` first.
+ */
+export async function addGroup(
+    gate: StorageGate,
+    name: string,
+    id: string = newGroupId(),
+): Promise<{ group: GroupEntry; index: GroupIndex }> {
     const validName = validatedGroupName(name);
+    if (!isGroupId(id)) throw new Error('unknown group');
     const current = await loadGroupIndex(gate);
     if (current.groups.length >= MAX_GROUPS) throw new Error('too many groups');
+    if (current.groups.some((group) => group.id === id)) throw new Error('group already exists');
 
-    const group: GroupEntry = { id: newGroupId(), name: validName, createdAt: Date.now() };
+    const group: GroupEntry = { id, name: validName, createdAt: Date.now() };
     const index: GroupIndex = { version: 1, groups: [...current.groups, group], activeId: group.id };
     await gate.put(INDEX_STORE, INDEX_RECORD_ID, index);
     return { group, index };
