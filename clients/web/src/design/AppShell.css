@@ -315,8 +315,24 @@
   margin: 0 0 var(--space-4);
 }
 
+/* On a narrow window the drawer moves below the conversation instead of being
+   hidden: the safety number is the only way to verify a contact. */
 @media (max-width: 860px) {
+  .view-body {
+    flex-direction: column;
+    overflow-y: auto;
+  }
+
+  .view-content {
+    flex: 0 0 auto;
+    min-height: 60vh;
+    overflow-y: visible;
+  }
+
   .trust-drawer {
-    display: none;
+    width: auto;
+    border-left: none;
+    border-top: 1px solid var(--ink-700);
+    overflow-y: visible;
   }
 }

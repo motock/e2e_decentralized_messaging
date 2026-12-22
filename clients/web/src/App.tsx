@@ -765,6 +765,16 @@ export default function App({ deviceList: deviceListProp }: { deviceList?: Devic
         [holdOwnList, identity],
     );
 
+    // The key the trust drawer derives the safety number from. A session reports
+    // the key it was established with; until then a complete recipient id names
+    // the key itself, so the number can be compared before anything is sent and
+    // by someone who has only received. Memoised: SafetyNumberVerification
+    // reloads its stored state whenever this array's identity changes.
+    const trustIdentityKey = React.useMemo(
+        () => remoteIdentityKey ?? recipientIdToPublicBytes(activePeerId.trim()),
+        [remoteIdentityKey, activePeerId],
+    );
+
     const handleRemoteIdentityKeyChange = React.useCallback(
         (peerId: string, key: Uint8Array | null) => {
             setActivePeerId(peerId);
@@ -1071,16 +1081,16 @@ export default function App({ deviceList: deviceListProp }: { deviceList?: Devic
                                 <aside className="trust-drawer" aria-label="Conversation trust">
                                     <h2>Verify this conversation</h2>
                                     <SafetyNumberErrorBoundary>
-                                        {identity && remoteIdentityKey ? (
+                                        {identity && trustIdentityKey ? (
                                             <SafetyNumberVerification
                                                 localIdentityKey={identity.publicBytes}
-                                                remoteIdentityKey={remoteIdentityKey}
-                                                conversationId={activePeerId}
+                                                remoteIdentityKey={trustIdentityKey}
+                                                conversationId={activePeerId.trim()}
                                             />
                                         ) : (
                                             <p className="trust-loading">
-                                                Send a message to a recipient ID to see the safety
-                                                number for this conversation.
+                                                Enter a recipient ID to see the safety number for
+                                                this conversation.
                                             </p>
                                         )}
                                     </SafetyNumberErrorBoundary>
