@@ -27,6 +27,20 @@ export class StorageError extends Error {
     }
 }
 
+/** One decrypted record, with the store and id it lives under. */
+export interface StoredRecord {
+    store: StoreName;
+    id: string;
+    value: unknown;
+}
+
+/** One record as it sits in the database. */
+interface EncryptedRow {
+    store: StoreName;
+    id: string;
+    ciphertext: string;
+}
+
 /* ------------------------------------------------------------------ */
 /* Base64 helpers (with Node fallback for the test harness)            */
 /* ------------------------------------------------------------------ */
@@ -205,6 +219,85 @@ export class StorageGate {
                     reject(err instanceof StorageError ? err : new StorageError('decryption failed'));
                 }
             };
+        });
+    }
+
+    /**
+     * Read and decrypt every record in every store.
+     *
+     * Fail-closed: one record that does not decrypt rejects the whole read, so
+     * a caller never gets a partial copy that looks complete.
+     */
+    async exportAll(): Promise<StoredRecord[]> {
+        if (!this.db) throw new StorageError('not opened');
+
+        const encrypted = await new Promise<EncryptedRow[]>((resolve, reject) => {
+            const rows: EncryptedRow[] = [];
+            const tx = this.db!.transaction([...ALLOWED_STORES], 'readonly');
+            for (const store of ALLOWED_STORES) {
+                const req = tx.objectStore(store).getAll();
+                req.onsuccess = () => {
+                    for (const row of req.result as { id: string; ciphertext: string }[]) {
+                        rows.push({ store, id: row.id, ciphertext: row.ciphertext });
+                    }
+                };
+            }
+            tx.oncomplete = () => resolve(rows);
+            tx.onerror = () => reject(new StorageError('export failed'));
+            tx.onabort = () => reject(new StorageError('export failed'));
+        });
+
+        const records: StoredRecord[] = [];
+        for (const row of encrypted) {
+            const plain = await this.decrypt(row.ciphertext);
+            let value: unknown;
+            try {
+                value = JSON.parse(new TextDecoder().decode(plain));
+            } catch {
+                throw new StorageError('decryption failed');
+            }
+            records.push({ store: row.store, id: row.id, value });
+        }
+        return records;
+    }
+
+    /**
+     * Replace the contents of every store with `records`.
+     *
+     * Every record is validated and encrypted before the database is touched,
+     * and the clear and the writes share one transaction, so a failure leaves
+     * the existing contents exactly as they were.
+     */
+    async replaceAll(records: StoredRecord[]): Promise<void> {
+        if (!this.db) throw new StorageError('not opened');
+
+        const rows: EncryptedRow[] = [];
+        for (const record of records) {
+            this.validateStore(record.store);
+            this.validateId(record.id);
+            let json: string | undefined;
+            try {
+                json = JSON.stringify(record.value);
+            } catch {
+                throw new StorageError('value is not serializable');
+            }
+            if (json === undefined) throw new StorageError('value is not serializable');
+            rows.push({
+                store: record.store,
+                id: record.id,
+                ciphertext: await this.encrypt(new TextEncoder().encode(json)),
+            });
+        }
+
+        return new Promise<void>((resolve, reject) => {
+            const tx = this.db!.transaction([...ALLOWED_STORES], 'readwrite');
+            for (const store of ALLOWED_STORES) tx.objectStore(store).clear();
+            for (const row of rows) {
+                tx.objectStore(row.store).put({ id: row.id, ciphertext: row.ciphertext });
+            }
+            tx.oncomplete = () => resolve();
+            tx.onerror = () => reject(new StorageError('replace failed'));
+            tx.onabort = () => reject(new StorageError('replace failed'));
         });
     }
 }
