@@ -444,14 +444,13 @@ export const Conversation: React.FC<ConversationProps> = ({
                 }
                 // The relay serves a linked device's mailbox only while the
                 // account's signed device list names that device. A refusal
-                // here is how a revoked device finds out, so say it on screen
-                // instead of failing silently on every poll.
+                // here is how a revoked device finds out, so say it on screen as
+                // well as in the log line below.
                 if (msg === 'Unauthorized' && polledLinkedMailbox) {
                     setMailboxRefusedWarning(
                         'The relay refused this device\'s mailbox. This device may have been ' +
                         'removed from the account. Link it again to keep receiving messages.',
                     );
-                    return;
                 }
                 // Unexpected transport errors: log at warn level (not error — the
                 // loop retries on the next interval) but do not crash the UI.

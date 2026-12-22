@@ -5,7 +5,7 @@
 // The relay serves an `account:device` mailbox only while the account's signed
 // device list names that device, so `Unauthorized` on that mailbox is how a
 // revoked device finds out. Before this, the only trace was a console warning
-// on every poll. The WASM module, storage and transport are mocked: this suite
+// on every poll; that warning is kept. The WASM module, storage and transport are mocked: this suite
 // asserts what the receive loop shows, not crypto.
 
 import '@testing-library/jest-dom';
@@ -175,14 +175,14 @@ describe('Conversation: a refused linked-device mailbox', () => {
         expect(notice.textContent).not.toContain(ACCOUNT_HANDLE);
     });
 
-    test('should_not_log_the_refusal_as_an_unexpected_poll_failure', async () => {
+    test('should_still_log_the_refusal_as_a_poll_failure', async () => {
         const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
         holder.pickupEnvelope = rejectWith('Unauthorized');
 
         await renderConversation({ accountHandle: ACCOUNT_HANDLE, deviceId: 1 });
         await screen.findByText(NOTICE);
 
-        expect(warn).not.toHaveBeenCalledWith('pickup_envelope poll failed', expect.anything());
+        expect(warn).toHaveBeenCalledWith('pickup_envelope poll failed', { error: 'Unauthorized' });
     });
 
     test('should_not_show_the_notice_on_the_primary_device', async () => {
