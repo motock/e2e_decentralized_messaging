@@ -965,6 +965,10 @@ export default function App({ deviceList: deviceListProp }: { deviceList?: Devic
                             <div className="view-content">
                                 {view === 'direct' && (
                                     <Conversation
+                                        // The conversation opens its relay
+                                        // connections when it mounts, so a new
+                                        // relay address needs a fresh mount.
+                                        key={relayUrl}
                                         identity={identity ?? undefined}
                                         receiverSession={conn.receiverSession ?? undefined}
                                         onRemoteIdentityKeyChange={handleRemoteIdentityKeyChange}
