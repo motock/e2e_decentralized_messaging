@@ -217,3 +217,36 @@ export async function setActiveGroup(gate: StorageGate, groupId: string): Promis
     await gate.put(INDEX_STORE, INDEX_RECORD_ID, index);
     return index;
 }
+
+/**
+ * Give a group this client holds a new ID, moving its records.
+ *
+ * A group made before group IDs were derived from their creator's key has a
+ * random ID nobody else can check, and gets a derived one before its first
+ * invitation. The order is the one `migrateLegacyGroup` uses, for the same
+ * reason: the copies are written first and the index last, so until the index
+ * names the new ID the old records are still the truth and the move can simply
+ * run again; the old records are overwritten with null only after that.
+ */
+export async function replaceGroupId(gate: StorageGate, oldId: string, newId: string): Promise<GroupIndex> {
+    if (!isGroupId(oldId) || !isGroupId(newId)) throw new Error('unknown group');
+    const current = await loadGroupIndex(gate);
+    if (!current.groups.some((group) => group.id === oldId)) throw new Error('unknown group');
+    if (current.groups.some((group) => group.id === newId)) throw new Error('group already exists');
+
+    const state = await gate.get(STATE_STORE, groupStateRecordId(oldId));
+    const messages = await gate.get(MESSAGES_STORE, groupMessagesRecordId(oldId));
+    if (state !== null) await gate.put(STATE_STORE, groupStateRecordId(newId), state);
+    if (messages !== null) await gate.put(MESSAGES_STORE, groupMessagesRecordId(newId), messages);
+
+    const index: GroupIndex = {
+        version: 1,
+        groups: current.groups.map((group) => (group.id === oldId ? { ...group, id: newId } : group)),
+        activeId: current.activeId === oldId ? newId : current.activeId,
+    };
+    await gate.put(INDEX_STORE, INDEX_RECORD_ID, index);
+
+    if (state !== null) await gate.put(STATE_STORE, groupStateRecordId(oldId), null);
+    if (messages !== null) await gate.put(MESSAGES_STORE, groupMessagesRecordId(oldId), null);
+    return index;
+}
