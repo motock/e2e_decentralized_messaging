@@ -3,13 +3,15 @@
  *
  * Control messages arrive in 1:1 mail. An invitation that can be believed is
  * kept until the user joins or declines; an answer is recorded against the
- * invitation this client sent. Everything else is ignored here. Who sent the
+ * invitation this client sent; the creator's new member list is stored for
+ * the group it belongs to. Everything else is ignored here. Who sent the
  * message is the key the 1:1 session authenticated, never a field of it.
  */
 
 import { bytesToBase64 } from './base64';
 import type { GroupControl } from './group_control';
 import { inviteFromControl, updateInviteState, withAnswer, withReceivedInvite } from './group_invites';
+import { acceptMembers } from './group_membership';
 import { loadGroupIndex } from './group_store';
 import type { StorageGate } from './storage';
 
@@ -27,7 +29,8 @@ export interface ReceiveGroupControlArgs {
 /**
  * Record a received control message. Resolves true when it changed what is
  * stored, and false when it was ignored: an invitation that cannot be
- * believed, one already held or answered, an answer nobody was waiting for.
+ * believed, one already held or answered, an answer nobody was waiting for,
+ * a member list that is not the creator's or not newer than the one held.
  * Rejects when the change could not be stored.
  */
 export async function receiveGroupControl({
@@ -49,6 +52,7 @@ export async function receiveGroupControl({
         });
         return isChanged;
     }
+    if (control.type === 'members') return acceptMembers({ gate, selfRecipientId, control, senderKey });
     if (control.type !== 'join' && control.type !== 'decline') return false;
     const senderRecipientId = bytesToBase64(senderKey);
     await updateInviteState(gate, (state) => {
