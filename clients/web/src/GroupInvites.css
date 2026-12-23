@@ -1,0 +1,82 @@
+/* Invitations sit above the list of groups, in the same column. */
+.group-invites {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-3) var(--space-5);
+  border-bottom: 1px solid var(--ink-700);
+}
+
+.group-invites-items {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.group-invite {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  border: 1px solid var(--signal);
+  border-radius: var(--radius-md);
+  padding: var(--space-3) var(--space-4);
+}
+
+.group-invite-about {
+  min-width: 0;
+  flex: 1 1 16rem;
+}
+
+.group-invite-name {
+  color: var(--text-primary);
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.group-invite-from,
+.group-invite-meta {
+  color: var(--text-secondary);
+  font-size: var(--text-sm);
+  margin: var(--space-1) 0 0;
+}
+
+.group-invite-from code {
+  font-family: var(--font-mono);
+  overflow-wrap: anywhere;
+}
+
+.group-invite-actions {
+  display: flex;
+  gap: var(--space-2);
+}
+
+.group-invite-join,
+.group-invite-decline {
+  background: var(--ink-800);
+  color: var(--text-primary);
+  border: 1px solid var(--ink-600);
+  border-radius: var(--radius-md);
+  padding: var(--space-2) var(--space-4);
+}
+
+.group-invite-join {
+  border-color: var(--signal);
+}
+
+.group-invite-join:focus-visible,
+.group-invite-decline:focus-visible {
+  outline: 2px solid var(--signal);
+  outline-offset: 2px;
+}
+
+.group-invites-notice,
+.group-invites-error {
+  color: var(--text-secondary);
+  font-size: var(--text-sm);
+  margin: 0;
+}

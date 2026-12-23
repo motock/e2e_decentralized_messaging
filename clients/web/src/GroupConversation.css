@@ -130,3 +130,28 @@
   font-weight: 600;
   font-family: var(--font-mono);
 }
+
+/* The row a person is added from: the ID field takes the width, the button its text. */
+.group-peer-add {
+  display: flex;
+  gap: var(--space-2);
+  padding: var(--space-3) var(--space-5);
+}
+
+.group-peer-add .group-input {
+  flex: 1;
+  min-width: 0;
+}
+
+.group-add-peer {
+  background: var(--ink-800);
+  color: var(--text-primary);
+  border: 1px solid var(--ink-600);
+  border-radius: var(--radius-md);
+  padding: var(--space-2) var(--space-4);
+}
+
+.group-add-peer:focus-visible {
+  outline: 2px solid var(--signal);
+  outline-offset: 2px;
+}
