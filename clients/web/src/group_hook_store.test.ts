@@ -366,3 +366,60 @@ describe('a group list that cannot be read', () => {
         errorSpy.mockRestore();
     });
 });
+
+describe('telling the caller a group was listed', () => {
+    /** Render the hook over `gate` with a listener and wait until it has loaded. */
+    async function renderWithListener(gate: Gate, onGroupListed: () => void) {
+        const identity = { public_bytes: () => key(0x11) } as never;
+        const view = renderHook(() =>
+            useGroupConversation({
+                transport,
+                storageGate: gate as never,
+                identity,
+                selfRecipientId: 'me',
+                ownAccountHandle: 'me',
+                currentDeviceId: 0,
+                onGroupListed,
+            }),
+        );
+        await waitFor(() => expect(view.result.current.ready).toBe(true));
+        return view;
+    }
+
+    it('calls the listener once the index holds a group the hook listed', async () => {
+        const gate = makeGate();
+        const indexWhenCalled: unknown[] = [];
+        const onGroupListed = vi.fn(() => indexWhenCalled.push(storedIndex(gate)));
+        const view = await renderWithListener(gate, onGroupListed);
+
+        await createGroup(view, gate);
+
+        expect(onGroupListed).toHaveBeenCalledTimes(1);
+        expect(indexWhenCalled[0]).toMatchObject({ groups: [{ name: 'Group' }] });
+    });
+
+    it('does not call the listener while only loading', async () => {
+        const gate = makeGate();
+        const onGroupListed = vi.fn();
+
+        await renderWithListener(gate, onGroupListed);
+
+        expect(onGroupListed).not.toHaveBeenCalled();
+    });
+
+    it('does not call the listener when it reuses a group already listed', async () => {
+        const gate = makeGate();
+        gate.records.set('session/group-index', {
+            version: 1,
+            groups: [{ id: GROUP_ID, name: 'Book club', createdAt: 1 }],
+            activeId: GROUP_ID,
+        });
+        const onGroupListed = vi.fn();
+        const view = await renderWithListener(gate, onGroupListed);
+
+        await createGroup(view, gate);
+
+        expect(onGroupListed).not.toHaveBeenCalled();
+        expect(storedIndex(gate)!.groups.map((group) => group.id)).toEqual([GROUP_ID]);
+    });
+});
