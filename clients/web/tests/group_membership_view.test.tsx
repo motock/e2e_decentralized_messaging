@@ -457,3 +457,89 @@ describe("the creator's view when a person is removed", () => {
         expect(screen.queryByRole('alert')).not.toBeInTheDocument();
     });
 });
+
+describe("a member's view after the creator removed them", () => {
+    /** The view of a joined group whose creator then published a list without this client. */
+    async function viewAfterRemoval() {
+        const gate = await gateAfterJoining();
+        const view = render(groupView(gate, 0));
+        await screen.findByTestId(`member-${BOB}`);
+        await receiveList(gate, 2, [CREATOR, BOB]);
+        view.rerender(groupView(gate, 1));
+        await screen.findByTestId('group-removed-notice');
+        return { gate, view };
+    }
+
+    test('says the creator removed them', async () => {
+        await viewAfterRemoval();
+
+        expect(screen.getByTestId('group-removed-notice')).toHaveTextContent(
+            'The creator of this group removed you from it.',
+        );
+    });
+
+    test('offers no way to send a message', async () => {
+        await viewAfterRemoval();
+
+        expect(screen.queryByTestId('group-message-input')).not.toBeInTheDocument();
+        expect(screen.queryByTestId('group-send-button')).not.toBeInTheDocument();
+    });
+
+    test('offers no way to add or remove a member', async () => {
+        await viewAfterRemoval();
+
+        expect(screen.queryByTestId('group-peer-id-input')).not.toBeInTheDocument();
+        expect(screen.queryByTestId(`remove-peer-${BOB}`)).not.toBeInTheDocument();
+    });
+
+    test('still shows the members it knew', async () => {
+        await viewAfterRemoval();
+
+        expect(screen.getByTestId(`member-${BOB}`)).toBeInTheDocument();
+        expect(screen.getByTestId(`member-${CREATOR}`)).toBeInTheDocument();
+    });
+
+    test('says so when the group is opened after the list arrived', async () => {
+        const gate = await gateAfterJoining();
+        await receiveList(gate, 2, [CREATOR, BOB]);
+
+        render(groupView(gate, 0));
+
+        expect(await screen.findByTestId('group-removed-notice')).toBeInTheDocument();
+    });
+
+    test('shows no notice and keeps the composer for a list that names them', async () => {
+        const gate = await gateAfterJoining();
+        await receiveList(gate, 2, [CREATOR, BOB, SELF, CAROL]);
+
+        render(groupView(gate, 0));
+
+        await screen.findByTestId(`member-${CAROL}`);
+        expect(screen.queryByTestId('group-removed-notice')).not.toBeInTheDocument();
+        expect(screen.getByTestId('group-message-input')).toBeInTheDocument();
+    });
+
+    test('shows no notice for a list without them that the creator did not send', async () => {
+        const gate = await gateAfterJoining();
+        await receiveList(gate, 2, [CREATOR, BOB], BOB_KEY);
+
+        render(groupView(gate, 0));
+
+        await screen.findByTestId(`member-${BOB}`);
+        await new Promise((resolve) => setTimeout(resolve, 50));
+        expect(screen.queryByTestId('group-removed-notice')).not.toBeInTheDocument();
+    });
+
+    test('shows no notice in the group of the creator', async () => {
+        const gate = makeGate();
+        const control = makeControlTransport();
+        render(groupView(gate, 0, control));
+        await createGroup();
+        await addPeer(BOB);
+
+        fireEvent.click(screen.getByTestId(`remove-peer-${BOB}`));
+
+        await waitFor(() => expect(membersSent(control)).toHaveLength(1));
+        expect(screen.queryByTestId('group-removed-notice')).not.toBeInTheDocument();
+    });
+});

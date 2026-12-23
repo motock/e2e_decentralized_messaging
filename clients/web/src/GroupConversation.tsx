@@ -1,6 +1,7 @@
 import React from 'react';
 import { SealGlyph } from './design/SealGlyph';
 import { useGroupConversation } from './useGroupConversation';
+import { useRemovedFromGroup } from './useRemovedFromGroup';
 import { useSentInviteStatuses, type InviteStatus } from './useSentInviteStatuses';
 import type { IdentityHandle } from '../../../core/bindings/wasm/pkg/index.js';
 import type { StorageGate } from './storage';
@@ -156,6 +157,9 @@ export const GroupConversation: React.FC<GroupConversationProps> = ({
         inviteAttempts,
     } = useGroupConversation({ transport, sendTransport, storageGate, identity: identityProp, selfRecipientId, onGroupListed, controlTransport, membershipRefreshToken: inviteRefreshToken });
     const inviteStatuses = useSentInviteStatuses(storageGate, `${inviteAttempts}:${inviteRefreshToken}`);
+    // A client its group's creator removed keeps what it received, and is
+    // offered nothing that would change or write to the group.
+    const isRemoved = useRemovedFromGroup(storageGate, selfRecipientId, inviteRefreshToken);
 
     if (error) {
         return <div role="alert" className="group-error">Group conversation unavailable: {error}</div>;
@@ -173,6 +177,12 @@ export const GroupConversation: React.FC<GroupConversationProps> = ({
                 </button>
             ) : (
                 <>
+                    {isRemoved && (
+                        <p data-testid="group-removed-notice" className="group-removed-notice" role="status">
+                            The creator of this group removed you from it. You can still read what you
+                            received, but you can no longer send to it.
+                        </p>
+                    )}
                     <div data-testid="member-list" className="group-members">
                         {realMembers.length === 0 && removedRealMembers.length === 0 && (
                             <p data-testid="member-list-empty" className="group-members-empty">
@@ -191,22 +201,26 @@ export const GroupConversation: React.FC<GroupConversationProps> = ({
                                         {INVITE_STATUS_TEXT[inviteStatuses.get(m.recipientId)!]}
                                     </span>
                                 )}
-                                <button onClick={() => removePeer(m.recipientId)} data-testid={`remove-peer-${m.recipientId}`}>
-                                    Remove
-                                </button>
+                                {!isRemoved && (
+                                    <button onClick={() => removePeer(m.recipientId)} data-testid={`remove-peer-${m.recipientId}`}>
+                                        Remove
+                                    </button>
+                                )}
                             </div>
                         ))}
                         {removedRealMembers.map((m) => (
                             <div key={m.recipientId} className="member-chip">
                                 <SealGlyph value={m.recipientId} size={20} tone="neutral" title={`${m.recipientId}'s seal`} />
                                 <span className="member-chip-name">{m.recipientId}</span>
-                                <button onClick={() => reAddPeer(m.recipientId)} data-testid={`add-peer-${m.recipientId}`}>
-                                    Add
-                                </button>
+                                {!isRemoved && (
+                                    <button onClick={() => reAddPeer(m.recipientId)} data-testid={`add-peer-${m.recipientId}`}>
+                                        Add
+                                    </button>
+                                )}
                             </div>
                         ))}
                     </div>
-                    <div className="group-peer-add">
+                    {!isRemoved && <div className="group-peer-add">
                         <input
                             value={peerIdInput}
                             onChange={(e) => setPeerIdInput(e.target.value)}
@@ -220,7 +234,7 @@ export const GroupConversation: React.FC<GroupConversationProps> = ({
                         {peerError && (
                             <div role="alert" className="group-peer-error">{peerError}</div>
                         )}
-                    </div>
+                    </div>}
                     <div data-testid="group-message-list" className="group-log">
                         {messages.length === 0 ? (
                             <p className="group-empty">No messages yet.</p>
@@ -259,7 +273,7 @@ export const GroupConversation: React.FC<GroupConversationProps> = ({
                             ))
                         )}
                     </div>
-                    <div className="group-composer">
+                    {!isRemoved && <div className="group-composer">
                         <input
                             value={input}
                             onChange={(e) => setInput(e.target.value)}
@@ -270,7 +284,7 @@ export const GroupConversation: React.FC<GroupConversationProps> = ({
                         <button onClick={send} data-testid="group-send-button" className="group-send">
                             Send
                         </button>
-                    </div>
+                    </div>}
                     {decryptionWarning && (
                         <p className="group-warning" role="alert">{decryptionWarning}</p>
                     )}

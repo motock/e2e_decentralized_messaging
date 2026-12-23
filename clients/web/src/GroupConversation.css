@@ -166,3 +166,11 @@
   outline: 2px solid var(--signal);
   outline-offset: 2px;
 }
+
+/* Shown to a member the group's creator removed. */
+.group-removed-notice {
+  margin: 0 0 12px;
+  padding: 10px 12px;
+  border-left: 3px solid currentColor;
+  font-size: 0.9rem;
+}
