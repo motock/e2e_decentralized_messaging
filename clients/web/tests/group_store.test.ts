@@ -19,6 +19,7 @@ import {
     isGroupId,
     loadGroupIndex,
     newGroupId,
+    replaceGroupId,
     setActiveGroup,
     validatedGroupIndex,
     validatedGroupName,
@@ -500,6 +501,131 @@ describe('setActiveGroup', () => {
         await addGroup(gate, 'First');
 
         await expect(setActiveGroup(gate, 'group-state')).rejects.toThrow('unknown group');
+    });
+});
+
+describe('replaceGroupId', () => {
+    const STATE = { members: [], blob: [1, 2, 3] };
+    const MESSAGES = [{ text: 'hello' }];
+
+    /** A gate holding one group under ID_A with a state and a history record. */
+    async function gateWithGroupA() {
+        const gate = await openGate();
+        await addGroup(gate, 'First', ID_A);
+        await gate.put('session', groupStateRecordId(ID_A), STATE);
+        await gate.put('messages', groupMessagesRecordId(ID_A), MESSAGES);
+        return gate;
+    }
+
+    test('should_list_the_group_under_its_new_id', async () => {
+        const gate = await gateWithGroupA();
+
+        await replaceGroupId(gate, ID_A, ID_B);
+
+        expect((await loadGroupIndex(gate)).groups.map((group) => group.id)).toEqual([ID_B]);
+    });
+
+    test('should_keep_the_name_and_creation_time', async () => {
+        const gate = await gateWithGroupA();
+        const before = (await loadGroupIndex(gate)).groups[0];
+
+        await replaceGroupId(gate, ID_A, ID_B);
+
+        expect((await loadGroupIndex(gate)).groups[0]).toEqual({ ...before, id: ID_B });
+    });
+
+    test('should_move_the_state_record_to_the_new_id', async () => {
+        const gate = await gateWithGroupA();
+
+        await replaceGroupId(gate, ID_A, ID_B);
+
+        expect(await gate.get('session', groupStateRecordId(ID_B))).toEqual(STATE);
+    });
+
+    test('should_move_the_message_history_to_the_new_id', async () => {
+        const gate = await gateWithGroupA();
+
+        await replaceGroupId(gate, ID_A, ID_B);
+
+        expect(await gate.get('messages', groupMessagesRecordId(ID_B))).toEqual(MESSAGES);
+    });
+
+    test('should_leave_nothing_under_the_old_id', async () => {
+        const gate = await gateWithGroupA();
+
+        await replaceGroupId(gate, ID_A, ID_B);
+
+        expect(await gate.get('session', groupStateRecordId(ID_A))).toBeNull();
+        expect(await gate.get('messages', groupMessagesRecordId(ID_A))).toBeNull();
+    });
+
+    test('should_keep_the_group_open_when_it_was_the_open_one', async () => {
+        const gate = await gateWithGroupA();
+
+        await replaceGroupId(gate, ID_A, ID_B);
+
+        expect((await loadGroupIndex(gate)).activeId).toBe(ID_B);
+    });
+
+    test('should_leave_another_open_group_open', async () => {
+        const gate = await gateWithGroupA();
+        const other = await addGroup(gate, 'Second');
+
+        await replaceGroupId(gate, ID_A, ID_B);
+
+        expect((await loadGroupIndex(gate)).activeId).toBe(other.group.id);
+    });
+
+    test('should_keep_the_groups_in_their_order', async () => {
+        const gate = await gateWithGroupA();
+        const other = await addGroup(gate, 'Second');
+
+        await replaceGroupId(gate, ID_A, ID_B);
+
+        expect((await loadGroupIndex(gate)).groups.map((group) => group.id)).toEqual([ID_B, other.group.id]);
+    });
+
+    test('should_move_a_group_that_has_no_message_history', async () => {
+        const gate = await openGate();
+        await addGroup(gate, 'First', ID_A);
+        await gate.put('session', groupStateRecordId(ID_A), STATE);
+
+        await replaceGroupId(gate, ID_A, ID_B);
+
+        expect(await gate.get('session', groupStateRecordId(ID_B))).toEqual(STATE);
+        expect(await gate.get('messages', groupMessagesRecordId(ID_B))).toBeNull();
+    });
+
+    test('should_reject_an_old_id_that_is_not_in_the_index', async () => {
+        const gate = await openGate();
+        await addGroup(gate, 'First');
+
+        await expect(replaceGroupId(gate, ID_A, ID_B)).rejects.toThrow('unknown group');
+    });
+
+    test('should_reject_a_new_id_another_group_already_has', async () => {
+        const gate = await gateWithGroupA();
+        await addGroup(gate, 'Second', ID_B);
+
+        await expect(replaceGroupId(gate, ID_A, ID_B)).rejects.toThrow('group already exists');
+
+        expect(await gate.get('session', groupStateRecordId(ID_A))).toEqual(STATE);
+    });
+
+    test('should_reject_a_malformed_new_id', async () => {
+        const gate = await gateWithGroupA();
+
+        await expect(replaceGroupId(gate, ID_A, 'group-state')).rejects.toThrow('unknown group');
+
+        expect((await loadGroupIndex(gate)).groups.map((group) => group.id)).toEqual([ID_A]);
+    });
+
+    test('should_reject_a_new_id_equal_to_the_old_one', async () => {
+        const gate = await gateWithGroupA();
+
+        await expect(replaceGroupId(gate, ID_A, ID_A)).rejects.toThrow('group already exists');
+
+        expect(await gate.get('session', groupStateRecordId(ID_A))).toEqual(STATE);
     });
 });
 
