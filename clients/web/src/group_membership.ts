@@ -54,6 +54,24 @@ export async function loadPublishedMembers(gate: StorageGate, groupId: string): 
     return validatedPublishedMembers(await gate.get(MEMBERS_STORE, groupMembersRecordId(groupId)));
 }
 
+/**
+ * The revision of the creator's list that removed this client from a group,
+ * or null when it was not removed: no list is held, or the list names it.
+ */
+export async function removedAtRevision(
+    gate: StorageGate,
+    groupId: string,
+    selfRecipientId: string,
+): Promise<number | null> {
+    const published = await loadPublishedMembers(gate, groupId);
+    return published !== null && !published.members.includes(selfRecipientId) ? published.revision : null;
+}
+
+/** Store `list` as the creator's member list this client holds for a group. */
+export async function storePublishedMembers(gate: StorageGate, groupId: string, list: PublishedMembers): Promise<void> {
+    await gate.put(MEMBERS_STORE, groupMembersRecordId(groupId), list);
+}
+
 export interface AcceptMembersArgs {
     gate: StorageGate;
     /** This client's own recipient ID. */
@@ -89,6 +107,15 @@ export async function acceptMembers({ gate, selfRecipientId, control, senderKey 
         // this client refuse the same list when it is sent again.
         await gate.put(MEMBERS_STORE, groupMembersRecordId(control.groupId), list);
         await saveGroupOrigin(gate, control.groupId, { ...origin, revision: control.revision });
+        if (!control.members.includes(selfRecipientId)) {
+            // Removed: an invitation to come back that this list overtook is void.
+            await updateInviteState(gate, (state) => {
+                const pending = state.pending.filter(
+                    (invite) => !(invite.groupId === control.groupId && invite.revision < control.revision),
+                );
+                return pending.length === state.pending.length ? state : { ...state, pending };
+            });
+        }
         return true;
     }
 
