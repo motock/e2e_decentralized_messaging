@@ -197,16 +197,23 @@ async function ready(browser) {
     return id;
 }
 
-/**
- * Groups have no invitation: a member sees group messages only after creating the group in their
- * own client and adding every other member, so each profile does exactly that.
- */
-async function joinGroup(browser, otherIds) {
+/** One profile creates a group and adds the others, which sends each of them an invitation. */
+async function createGroupAndInvite(browser, otherIds) {
     await waitFor(browser, clickButton('Group'), 'the Group view');
     await waitFor(browser, clickTestId('create-group-button'), 'the Create Group button');
     for (const id of otherIds) {
         await waitFor(browser, typeInto('input[placeholder="Recipient ID"]', id), 'the group member field');
         await waitFor(browser, clickTestId('add-peer-button'), 'the Add Peer button');
+        await waitFor(browser, hasTestId(`remove-peer-${id}`), `group member ${id.slice(0, 8)}`);
+    }
+}
+
+/** An invited profile joins the group `creatorId` made and ends up with every other member. */
+async function joinInvitedGroup(browser, creatorId, otherIds) {
+    await waitFor(browser, clickButton('Group'), 'the Group view');
+    await waitFor(browser, pageShows('Invited by ' + creatorId), 'the invitation');
+    await waitFor(browser, clickButton('Join'), 'the Join button');
+    for (const id of otherIds) {
         await waitFor(browser, hasTestId(`remove-peer-${id}`), `group member ${id.slice(0, 8)}`);
     }
 }
@@ -295,9 +302,9 @@ async function main() {
         console.log('browser smoke: identity, history and session survived a reload');
 
         // A three-person group.
-        await joinGroup(alice, [bobId, carolId]);
-        await joinGroup(bob, [aliceId, carolId]);
-        await joinGroup(carol, [aliceId, bobId]);
+        await createGroupAndInvite(alice, [bobId, carolId]);
+        await joinInvitedGroup(bob, aliceId, [aliceId, carolId]);
+        await joinInvitedGroup(carol, aliceId, [aliceId, bobId]);
         await sendGroupMessage(alice, 'smoke: alice to the group');
         await waitFor(bob, pageShows('smoke: alice to the group'), "alice's group message");
         await waitFor(carol, pageShows('smoke: alice to the group'), "alice's group message");

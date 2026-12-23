@@ -53,6 +53,15 @@ vi.mock('../src/storage', () => {
 
 vi.mock('../src/wasm_init', () => ({ ensureWasmInit: async () => {} }));
 
+// The receiving client's new group takes the ID the fixture messages are
+// signed for (FIXTURE_GROUP_ID in signed_group_fixture.ts): the one core
+// function that derives a group ID is replaced, the rest of the core is real.
+vi.mock('../../../core/bindings/wasm/pkg/index.js', async (importOriginal) => ({
+    ...(await importOriginal<typeof import('../../../core/bindings/wasm/pkg/index.js')>()),
+    derive_group_id: () =>
+        Uint8Array.from('00112233445566778899aabbccddeeff'.match(/../g)!, (byte) => parseInt(byte, 16)),
+}));
+
 vi.mock('../src/storage_key', () => ({
     getStorageKey: () => new Uint8Array(32),
 }));
@@ -542,5 +551,35 @@ describe('signed group messages', () => {
         await deliver(signedGroupMessage(m1, m1Group, 'same words'));
 
         expect(screen.getAllByText('same words')).toHaveLength(2);
+    });
+
+    test('should_discard_without_a_warning_a_member_message_written_for_another_group', async () => {
+        const { m1, m1Group, deliver } = await groupOfThree();
+        const otherGroupId = 'ffeeddccbbaa99887766554433221100';
+        const ciphertext = group_encrypt(
+            m1Group,
+            m1,
+            groupPayloadBytes(m1, 'for another group', { groupId: otherGroupId }),
+        );
+
+        await deliver(signedGroupFrame(m1, ciphertext, otherGroupId));
+
+        expect(screen.queryByText('for another group')).not.toBeInTheDocument();
+        expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    });
+
+    test('should_show_a_message_for_this_group_after_one_for_another_group_was_discarded', async () => {
+        const { m1, m1Group, deliver } = await groupOfThree();
+        const otherGroupId = 'ffeeddccbbaa99887766554433221100';
+        const ciphertext = group_encrypt(
+            m1Group,
+            m1,
+            groupPayloadBytes(m1, 'for another group', { groupId: otherGroupId }),
+        );
+        await deliver(signedGroupFrame(m1, ciphertext, otherGroupId));
+
+        await deliver(signedGroupMessage(m1, m1Group, 'for this group'));
+
+        expect(screen.getByText('for this group')).toBeInTheDocument();
     });
 });
