@@ -370,6 +370,8 @@ export function useGroupConversation({
     const [input, setInput] = useState('');
     const [peerIdInput, setPeerIdInput] = useState('');
     const [addingPeer, setAddingPeer] = useState(false);
+    // Counts invitations tried, so the view can read their stored status again.
+    const [inviteAttempts, setInviteAttempts] = useState(0);
     const [peerError, setPeerError] = useState<string | null>(null);
     const [decryptionWarning, setDecryptionWarning] = useState<string>('');
     // GRP-7: the outcome of the most recent group send, surfaced in the UI the
@@ -1040,6 +1042,8 @@ export function useGroupConversation({
             });
         } catch {
             setPeerError('Added, but the invitation could not be sent. Remove them and add them again to retry.');
+        } finally {
+            setInviteAttempts((count) => count + 1);
         }
     };
 
@@ -1476,5 +1480,6 @@ export function useGroupConversation({
         removePeer,
         reAddPeer,
         send,
+        inviteAttempts,
     };
 }

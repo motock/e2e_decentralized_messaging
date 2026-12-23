@@ -1053,6 +1053,7 @@ export default function App({ deviceList: deviceListProp }: { deviceList?: Devic
                                             sendTransport={groupSendTransport}
                                             controlTransport={groupControlTransport}
                                             onGroupListed={refreshGroupList}
+                                            inviteRefreshToken={groupInvitesRefresh}
                                         />
                                     </div>
                                 )}
