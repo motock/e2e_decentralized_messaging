@@ -1,5 +1,6 @@
 import React from 'react';
 import { SealGlyph } from './design/SealGlyph';
+import { useAppliedLeaves } from './useAppliedLeaves';
 import { useGroupConversation } from './useGroupConversation';
 import { useLeaveGroup } from './useLeaveGroup';
 import { useRemovedFromGroup } from './useRemovedFromGroup';
@@ -123,6 +124,7 @@ const INVITE_STATUS_TEXT: Record<InviteStatus, string> = {
     invited: 'Invited',
     joined: 'Joined',
     declined: 'Declined',
+    left: 'Left',
 };
 
 export const GroupConversation: React.FC<GroupConversationProps> = ({
@@ -171,6 +173,8 @@ export const GroupConversation: React.FC<GroupConversationProps> = ({
     });
     const [isConfirmingLeave, setIsConfirmingLeave] = React.useState(false);
     const hasDeparted = isRemoved || isLeft;
+    // The creator's view takes out whoever told it they left; that removal tells everyone else.
+    useAppliedLeaves(storageGate, realMembers.map((member) => member.recipientId), removePeer, inviteRefreshToken);
 
     if (error) {
         return <div role="alert" className="group-error">Group conversation unavailable: {error}</div>;

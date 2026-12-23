@@ -209,13 +209,15 @@ describe('an answer to an invitation this client sent', () => {
 });
 
 describe('any other control message', () => {
-    it('is ignored, and nothing is written, when someone leaves', async () => {
+    it('is recorded against the invitation when the invited person leaves', async () => {
         gate = await gateWithSentInvite();
 
         const isChanged = await receive(gate, { type: 'leave', groupId: GROUP_ID, inviteId: INVITE_ID }, BOB_KEY);
 
-        expect(isChanged).toBe(false);
-        expect(gate.put).not.toHaveBeenCalled();
+        expect(isChanged).toBe(true);
+        expect((await stored(gate)).sent).toEqual([
+            { groupId: GROUP_ID, recipientId: BOB, inviteId: INVITE_ID, status: 'left' },
+        ]);
     });
 });
 
