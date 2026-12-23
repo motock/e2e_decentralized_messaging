@@ -60,9 +60,19 @@ function servePage() {
 }
 
 async function startRelay() {
+    // Three people's activity is packed into about a minute here, which is far more than the
+    // relay's default allowance of 60 operations a minute per mailbox. The limit has its own
+    // tests in the relay; this scenario is not about it.
     const relay = spawn(
         relayBin,
-        ['--listen', `/ip4/127.0.0.1/tcp/${RELAY_P2P_PORT}`, '--ws-listen', `127.0.0.1:${RELAY_WS_PORT}`],
+        [
+            '--listen',
+            `/ip4/127.0.0.1/tcp/${RELAY_P2P_PORT}`,
+            '--ws-listen',
+            `127.0.0.1:${RELAY_WS_PORT}`,
+            '--ws-rate-limit',
+            '600',
+        ],
         { stdio: 'ignore' },
     );
     children.push(relay);
