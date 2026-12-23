@@ -2,7 +2,8 @@
  * What this client does with a group control message it received.
  *
  * Control messages arrive in 1:1 mail. An invitation that can be believed is
- * kept until the user joins or declines; an answer is recorded against the
+ * kept until the user joins or declines (for a group this client already
+ * holds, only when its creator removed this client and invites it again); an answer is recorded against the
  * invitation this client sent; the creator's new member list is stored for
  * the group it belongs to. Everything else is ignored here. Who sent the
  * message is the key the 1:1 session authenticated, never a field of it.
@@ -11,7 +12,7 @@
 import { bytesToBase64 } from './base64';
 import type { GroupControl } from './group_control';
 import { inviteFromControl, updateInviteState, withAnswer, withReceivedInvite } from './group_invites';
-import { acceptMembers } from './group_membership';
+import { acceptMembers, removedAtRevision } from './group_membership';
 import { loadGroupIndex } from './group_store';
 import type { StorageGate } from './storage';
 
@@ -44,7 +45,14 @@ export async function receiveGroupControl({
     if (control.type === 'invite') {
         const invite = inviteFromControl(control, senderKey, selfRecipientId, now);
         if (invite === null) return false;
-        const heldGroupIds = (await loadGroupIndex(gate)).groups.map((group) => group.id);
+        let heldGroupIds = (await loadGroupIndex(gate)).groups.map((group) => group.id);
+        if (heldGroupIds.includes(invite.groupId)) {
+            // A group this client was removed from can be joined again, but
+            // only by an invitation newer than the list that removed it.
+            const removedAt = await removedAtRevision(gate, invite.groupId, selfRecipientId);
+            if (removedAt === null || invite.revision <= removedAt) return false;
+            heldGroupIds = heldGroupIds.filter((groupId) => groupId !== invite.groupId);
+        }
         await updateInviteState(gate, (state) => {
             const next = withReceivedInvite(state, invite, heldGroupIds);
             isChanged = next !== state;

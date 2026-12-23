@@ -17,7 +17,8 @@ import { sendGroupControl, type GroupControlTransport } from './group_control_se
 import { recipientIdToPublicBytes } from './identity';
 import { loadInviteState, updateInviteState, withAnsweredInvite, type PendingInvite } from './group_invites';
 import { saveGroupOrigin } from './group_origin';
-import { addGroup, groupStateRecordId, loadGroupIndex } from './group_store';
+import { removedAtRevision, storePublishedMembers } from './group_membership';
+import { addGroup, groupStateRecordId, loadGroupIndex, setActiveGroup } from './group_store';
 import type { StorageGate } from './storage';
 
 export interface AnswerInviteArgs {
@@ -78,9 +79,29 @@ export async function joinInvitedGroup(args: AnswerInviteArgs): Promise<AnswerOu
             return { recipientId, publicBytes: Array.from(publicBytes) };
         });
 
-    // Nothing is written over a group this client already holds.
     if ((await loadGroupIndex(gate)).groups.some((group) => group.id === groupId)) {
-        throw new Error('group already exists');
+        // Nothing is written over a group this client already holds, unless
+        // its creator removed this client and then invited it again. Then the
+        // group it has is kept, and the invitation's list becomes the
+        // creator's list it holds: the group view adds and removes members to
+        // match, and no longer counts this client as removed.
+        const removedAt = await removedAtRevision(gate, groupId, selfRecipientId);
+        if (removedAt === null || invite.revision <= removedAt) throw new Error('group already exists');
+        // The list before the revision, as when a list is accepted.
+        await storePublishedMembers(gate, groupId, {
+            version: 1,
+            revision: invite.revision,
+            members: [...invite.members],
+        });
+        await saveGroupOrigin(gate, groupId, {
+            version: 1,
+            creatorId: invite.creatorId,
+            salt: invite.salt,
+            revision: invite.revision,
+        });
+        await setActiveGroup(gate, groupId);
+        await updateInviteState(gate, (state) => withAnsweredInvite(state, groupId, inviteId));
+        return tellCreator(args, invite, 'join');
     }
     // saveGroupOrigin refuses an origin that does not derive the group ID.
     await saveGroupOrigin(gate, groupId, {
