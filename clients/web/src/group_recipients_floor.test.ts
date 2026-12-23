@@ -414,6 +414,9 @@ function idKey(seed: number): Uint8Array {
     return bytes;
 }
 
+/** The added member's recipient ID: the base64 of the key its bundle carries. */
+const MEMBER_B = btoa(String.fromCharCode(...idKey(0x02)));
+
 function sameKey(a: Uint8Array, b: Uint8Array): boolean {
     if (a.length !== b.length) return false;
     for (let i = 0; i < a.length; i += 1) if (a[i] !== b[i]) return false;
@@ -519,7 +522,7 @@ describe('useGroupConversation send path — GF-2 reconciliation', () => {
             view.result.current.createGroup();
         });
         await act(async () => {
-            view.result.current.setPeerIdInput('member-b');
+            view.result.current.setPeerIdInput(MEMBER_B);
         });
         await act(async () => {
             await view.result.current.addPeer();
@@ -532,7 +535,7 @@ describe('useGroupConversation send path — GF-2 reconciliation', () => {
     it('persists the reconciled roster and applied versions before encrypting', async () => {
         const gate = makeGate();
         const transport = makeTransport();
-        const discovery = discoveryWith({ 'member-b': new Uint8Array([0x01]) });
+        const discovery = discoveryWith({ [MEMBER_B]: new Uint8Array([0x01]) });
 
         // The member's verified list names a second device.
         mocks.verify_device_list.mockReturnValue(
@@ -562,7 +565,7 @@ describe('useGroupConversation send path — GF-2 reconciliation', () => {
         const persisted = stateWrite!.value as {
             deviceListVersions?: Array<[string, number]>;
         };
-        expect(persisted.deviceListVersions).toEqual([['member-b', 7]]);
+        expect(persisted.deviceListVersions).toEqual([[MEMBER_B, 7]]);
 
         // ...and that write completed BEFORE the envelope was encrypted.
         expect(mocks.group_encrypt).toHaveBeenCalledTimes(1);
@@ -578,7 +581,7 @@ describe('useGroupConversation send path — GF-2 reconciliation', () => {
     it('carries the merged floor into every subsequent send', async () => {
         const gate = makeGate();
         const transport = makeTransport();
-        const discovery = discoveryWith({ 'member-b': new Uint8Array([0x01]) });
+        const discovery = discoveryWith({ [MEMBER_B]: new Uint8Array([0x01]) });
 
         mocks.verify_device_list.mockReturnValue(
             verifiedList(7, [
@@ -620,7 +623,7 @@ describe('useGroupConversation send path — GF-2 reconciliation', () => {
         // The floor never regresses below 7, in memory or on disk.
         const lastWrite = [...gate.writes].reverse().find((w) => w.id.startsWith('group-state:'));
         const persisted = lastWrite!.value as { deviceListVersions?: Array<[string, number]> };
-        expect(persisted.deviceListVersions).toEqual([['member-b', 7]]);
+        expect(persisted.deviceListVersions).toEqual([[MEMBER_B, 7]]);
     });
 
     it('keeps a still-valid linked device when the device list is unchanged', async () => {
@@ -641,7 +644,7 @@ describe('useGroupConversation send path — GF-2 reconciliation', () => {
         const { view } = await setupHook({
             gate,
             transport,
-            discovery: discoveryWith({ 'member-b': new Uint8Array([0x01]) }),
+            discovery: discoveryWith({ [MEMBER_B]: new Uint8Array([0x01]) }),
         });
 
         await act(async () => {
@@ -694,7 +697,7 @@ describe('useGroupConversation send path — GF-2 reconciliation', () => {
         const { view } = await setupHook({
             gate,
             transport,
-            discovery: discoveryWith({ 'member-b': new Uint8Array([0x01]) }),
+            discovery: discoveryWith({ [MEMBER_B]: new Uint8Array([0x01]) }),
         });
 
         await act(async () => {
@@ -747,7 +750,7 @@ describe('useGroupConversation send path — GF-2 reconciliation', () => {
         const { view } = await setupHook({
             gate,
             transport,
-            discovery: discoveryWith({ 'member-b': new Uint8Array([0x01]) }),
+            discovery: discoveryWith({ [MEMBER_B]: new Uint8Array([0x01]) }),
         });
 
         // Every write now fails, as an unavailable store would.
@@ -786,7 +789,7 @@ describe('useGroupConversation send path — GF-2 reconciliation', () => {
         const { view } = await setupHook({
             gate,
             transport,
-            discovery: discoveryWith({ 'member-b': new Uint8Array([0x01]) }),
+            discovery: discoveryWith({ [MEMBER_B]: new Uint8Array([0x01]) }),
         });
 
         await act(async () => {
@@ -805,13 +808,13 @@ describe('useGroupConversation send path — GF-2 reconciliation', () => {
         expect(
             trackedState.rosterDeviceKeys?.some(
                 ([handle, key]) =>
-                    handle === 'member-b' && sameKey(new Uint8Array(key), idKey(0x03)),
+                    handle === MEMBER_B && sameKey(new Uint8Array(key), idKey(0x03)),
             ),
         ).toBe(true);
 
         mocks.group_remove_member.mockClear();
         await act(async () => {
-            view.result.current.removePeer('member-b');
+            view.result.current.removePeer(MEMBER_B);
         });
         await flush();
 
@@ -828,7 +831,7 @@ describe('useGroupConversation send path — GF-2 reconciliation', () => {
             rosterDeviceKeys?: Array<[string, number[]]>;
         };
         expect(
-            (persisted.rosterDeviceKeys ?? []).some(([handle]) => handle === 'member-b'),
+            (persisted.rosterDeviceKeys ?? []).some(([handle]) => handle === MEMBER_B),
         ).toBe(false);
     });
 
@@ -846,7 +849,7 @@ describe('useGroupConversation send path — GF-2 reconciliation', () => {
         const { view, selfBytes } = await setupHook({
             gate,
             transport,
-            discovery: discoveryWith({ 'member-b': new Uint8Array([0x01]) }),
+            discovery: discoveryWith({ [MEMBER_B]: new Uint8Array([0x01]) }),
         });
 
         await act(async () => {
@@ -909,7 +912,7 @@ describe('useGroupConversation send path — GF-2 reconciliation', () => {
         const { view } = await setupHook({
             gate,
             transport,
-            discovery: discoveryWith({ 'member-b': new Uint8Array([0x01]) }),
+            discovery: discoveryWith({ [MEMBER_B]: new Uint8Array([0x01]) }),
         });
 
         await act(async () => {
@@ -969,7 +972,7 @@ describe('useGroupConversation send path — GF-2 reconciliation', () => {
         const { view } = await setupHook({
             gate,
             transport,
-            discovery: discoveryWith({ 'member-b': new Uint8Array([0x01]) }),
+            discovery: discoveryWith({ [MEMBER_B]: new Uint8Array([0x01]) }),
         });
 
         await act(async () => {
@@ -1017,7 +1020,7 @@ describe('useGroupConversation send path — GF-2 reconciliation', () => {
     it('still evicts a revoked device after a reload, from the persisted tracked keys', async () => {
         const gate = makeGate();
         const transport = makeTransport();
-        const discovery = discoveryWith({ 'member-b': new Uint8Array([0x01]) });
+        const discovery = discoveryWith({ [MEMBER_B]: new Uint8Array([0x01]) });
 
         // Round-trip the group handle through the same object, so the restored
         // hook resumes the exact roster the first session persisted (including
@@ -1100,7 +1103,7 @@ describe('useGroupConversation send path — GF-2 reconciliation', () => {
     it('keeps a linked device across a reload when its list is unchanged', async () => {
         const gate = makeGate();
         const transport = makeTransport();
-        const discovery = discoveryWith({ 'member-b': new Uint8Array([0x01]) });
+        const discovery = discoveryWith({ [MEMBER_B]: new Uint8Array([0x01]) });
 
         let lastSerialized: { members: Uint8Array[] } | null = null;
         mocks.group_to_bytes.mockImplementation((group: { members: Uint8Array[] }) => {

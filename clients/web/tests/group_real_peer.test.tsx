@@ -247,13 +247,22 @@ function makeTransport() {
 
 // ── Helpers ─────────────────────────────────────────────────────────────────
 
-/** A deterministic 32-byte key for a given recipient ID (stable across calls). */
-function fakePeerKey(recipientId: string): Uint8Array {
-    const bytes = new Uint8Array(32);
+/**
+ * A deterministic key for a given name (stable across calls), shaped like a
+ * real identity key: 33 bytes, the type byte first.
+ */
+function fakePeerKey(name: string): Uint8Array {
+    const bytes = new Uint8Array(33);
+    bytes[0] = 0x05;
     for (let i = 0; i < 32; i++) {
-        bytes[i] = (recipientId.charCodeAt(i % recipientId.length) + i) & 0xff;
+        bytes[i + 1] = (name.charCodeAt(i % name.length) + i) & 0xff;
     }
     return bytes;
+}
+
+/** The recipient ID of a key: its base64. */
+function recipientIdOf(key: Uint8Array): string {
+    return btoa(String.fromCharCode(...key));
 }
 
 beforeEach(() => {
@@ -271,8 +280,8 @@ beforeEach(() => {
 
 describe('GroupConversation real-peer member distribution', () => {
     test('adding a member by recipient ID performs a real lookupPrekey call and group_add_member with the looked-up key', async () => {
-        const peerId = 'peer-alice-base64-id';
-        const peerKey = fakePeerKey(peerId);
+        const peerKey = fakePeerKey('peer-alice-base64-id');
+        const peerId = recipientIdOf(peerKey);
         prekeyBundles[peerId] = peerKey;
 
         const transport = makeTransport();
@@ -347,8 +356,8 @@ describe('GroupConversation real-peer member distribution', () => {
     });
 
     test('group membership persists across a simulated reload', async () => {
-        const peerId = 'persisted-peer';
-        const peerKey = fakePeerKey(peerId);
+        const peerKey = fakePeerKey('persisted-peer');
+        const peerId = recipientIdOf(peerKey);
         prekeyBundles[peerId] = peerKey;
 
         const transport = makeTransport();
@@ -378,8 +387,8 @@ describe('GroupConversation real-peer member distribution', () => {
     });
 
     test('removing a member who was already removed is a no-op, not an error', async () => {
-        const peerId = 'removable-peer';
-        const peerKey = fakePeerKey(peerId);
+        const peerKey = fakePeerKey('removable-peer');
+        const peerId = recipientIdOf(peerKey);
         prekeyBundles[peerId] = peerKey;
 
         const transport = makeTransport();
@@ -417,8 +426,9 @@ describe('GroupConversation real-peer member distribution', () => {
     // poll forever and permanently kill the receive loop. GroupConversation
     // funnels every transport op through one queue; this pins that.
     test('transport ops are serialized: a send issued while another op is in flight waits its turn', async () => {
-        const peerId = 'peer-serialized-base64-id';
-        prekeyBundles[peerId] = fakePeerKey(peerId);
+        const peerKey = fakePeerKey('peer-serialized-base64-id');
+        const peerId = recipientIdOf(peerKey);
+        prekeyBundles[peerId] = peerKey;
 
         let releaseFirstSend: () => void = () => {};
         const firstSendGate = new Promise<void>((resolve) => {
