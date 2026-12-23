@@ -89,6 +89,15 @@ vi.mock('../src/storage', () => {
 
 vi.mock('../src/wasm_init', () => ({ ensureWasmInit: async () => {} }));
 
+// The receiving client's new group takes the ID the fixture messages are
+// signed for (FIXTURE_GROUP_ID in signed_group_fixture.ts): the one core
+// function that derives a group ID is replaced, the rest of the core is real.
+vi.mock('../../../core/bindings/wasm/pkg/index.js', async (importOriginal) => ({
+    ...(await importOriginal<typeof import('../../../core/bindings/wasm/pkg/index.js')>()),
+    derive_group_id: () =>
+        Uint8Array.from('00112233445566778899aabbccddeeff'.match(/../g)!, (byte) => parseInt(byte, 16)),
+}));
+
 vi.mock('../src/storage_key', () => ({
     getStorageKey: () => new Uint8Array(32),
 }));

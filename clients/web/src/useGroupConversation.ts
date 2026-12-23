@@ -923,10 +923,13 @@ export function useGroupConversation({
                     );
                     return;
                 }
-                // The group ID is not compared with the open group yet: until
-                // invitations carry it, each client still numbers its own copy
-                // of a group. The membership check above is what ties the
-                // message to this group.
+                // A message is for the group it names. One a member wrote for
+                // another group they are also in is not shown in this one. It
+                // is not a sign of tampering, so it raises no warning.
+                if (payload.groupId !== (activeGroupIdRef.current ?? unstoredGroupIdRef.current)) {
+                    console.warn('group message is for another group; discarded');
+                    return;
+                }
 
                 // Success: clear any prior warning and append the decrypted message.
                 setDecryptionWarning('');
