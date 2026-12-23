@@ -486,7 +486,7 @@ describe('signed group messages', () => {
         await deliver(signedGroupFrame(m1, ciphertext, 'ffeeddccbbaa99887766554433221100'));
 
         expect(screen.queryByText('moved text')).not.toBeInTheDocument();
-        expect(screen.getByRole('alert')).toHaveTextContent(/could not be verified/i);
+        expect(screen.getByRole('alert')).toHaveTextContent(/a group this device has not joined/i);
     });
 
     test('should_discard_one_member_text_signed_by_another_member', async () => {
@@ -553,7 +553,7 @@ describe('signed group messages', () => {
         expect(screen.getAllByText('same words')).toHaveLength(2);
     });
 
-    test('should_discard_without_a_warning_a_member_message_written_for_another_group', async () => {
+    test('should_say_a_member_message_written_for_a_group_not_joined_was_not_read', async () => {
         const { m1, m1Group, deliver } = await groupOfThree();
         const otherGroupId = 'ffeeddccbbaa99887766554433221100';
         const ciphertext = group_encrypt(
@@ -565,7 +565,7 @@ describe('signed group messages', () => {
         await deliver(signedGroupFrame(m1, ciphertext, otherGroupId));
 
         expect(screen.queryByText('for another group')).not.toBeInTheDocument();
-        expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+        expect(screen.getByRole('alert')).toHaveTextContent(/a group this device has not joined/i);
     });
 
     test('should_show_a_message_for_this_group_after_one_for_another_group_was_discarded', async () => {
