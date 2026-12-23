@@ -1,3 +1,8 @@
+/* The pane the app keeps the conversation in; hidden outside the Direct view. */
+.direct-pane {
+  height: 100%;
+}
+
 .thread {
   display: flex;
   flex-direction: column;

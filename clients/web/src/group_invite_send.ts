@@ -12,7 +12,7 @@
 
 import type { IdentityHandle } from '../../../core/bindings/wasm/pkg/index.js';
 import { sendGroupControl, type GroupControlTransport } from './group_control_send';
-import { loadInviteState, saveInviteState, withSentInvite } from './group_invites';
+import { updateInviteState, withSentInvite } from './group_invites';
 import { loadGroupOrigin, nextInvite, saveGroupOrigin } from './group_origin';
 import { loadGroupIndex } from './group_store';
 import type { StorageGate } from './storage';
@@ -55,10 +55,7 @@ export async function inviteToGroup({
 
     const next = nextInvite(origin, groupId, selfRecipientId, listed.name, members, recipientId);
     await saveGroupOrigin(gate, groupId, next.origin);
-    await saveInviteState(
-        gate,
-        withSentInvite(await loadInviteState(gate), groupId, recipientId, next.control.inviteId),
-    );
+    await updateInviteState(gate, (state) => withSentInvite(state, groupId, recipientId, next.control.inviteId));
     await sendGroupControl(identity, recipientId, next.control, transport);
     return 'sent';
 }

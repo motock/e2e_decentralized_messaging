@@ -46,6 +46,8 @@ import {
     type DiscoveryTransport,
 } from './discovery';
 import { revokeDevice } from './revocation';
+import type { GroupControl } from './group_control';
+import { receiveGroupControl } from './group_control_inbox';
 import { usePeerLookupTransport } from './usePeerLookupTransport';
 import {
     restoreOwnDeviceList,
@@ -899,6 +901,26 @@ export default function App({ deviceList: deviceListProp }: { deviceList?: Devic
         }
     }, []);
 
+    // A group control message the direct conversation received: an
+    // invitation is kept for the user to answer, an answer is recorded
+    // against the invitation this client sent.
+    const handleGroupControl = React.useCallback(
+        (control: GroupControl, senderKey: Uint8Array) => {
+            const selfRecipientId = identity?.recipientId;
+            if (!sessionGate || !selfRecipientId) return;
+            receiveGroupControl({
+                gate: sessionGate,
+                selfRecipientId,
+                control,
+                senderKey,
+                now: Date.now(),
+            }).catch(() => {
+                console.warn('group: a received control message could not be stored');
+            });
+        },
+        [sessionGate, identity],
+    );
+
     const recipientId = identity?.recipientId ?? null;
     const activeItem = NAV_ITEMS.find((item) => item.id === view)!;
 
@@ -990,20 +1012,6 @@ export default function App({ deviceList: deviceListProp }: { deviceList?: Devic
                         </header>
                         <div className="view-body">
                             <div className="view-content">
-                                {view === 'direct' && (
-                                    <Conversation
-                                        // The conversation opens its relay
-                                        // connections when it mounts, so a new
-                                        // relay address needs a fresh mount.
-                                        key={relayUrl}
-                                        identity={identity ?? undefined}
-                                        receiverSession={conn.receiverSession ?? undefined}
-                                        onRemoteIdentityKeyChange={handleRemoteIdentityKeyChange}
-                                        deviceList={deviceList}
-                                        accountHandle={accountDeviceLink?.accountHandle}
-                                        deviceId={accountDeviceLink?.deviceId}
-                                    />
-                                )}
                                 {view === 'group' && (
                                     <div className="groups-pane">
                                         {sessionGate && (
@@ -1121,6 +1129,28 @@ export default function App({ deviceList: deviceListProp }: { deviceList?: Devic
                                 {view === 'backup' && (
                                     <BackupPanel onRestored={() => window.location.reload()} />
                                 )}
+                                {/* The conversation stays mounted in every
+                                    view, hidden outside Direct: it is what
+                                    receives direct mail, and an invitation
+                                    to a group, or the answer to one, arrives
+                                    as direct mail. It comes last so that
+                                    the open view's own fields are the first
+                                    in the page. */}
+                                <div className="direct-pane" hidden={view !== 'direct'}>
+                                    <Conversation
+                                        // The conversation opens its relay
+                                        // connections when it mounts, so a new
+                                        // relay address needs a fresh mount.
+                                        key={relayUrl}
+                                        identity={identity ?? undefined}
+                                        receiverSession={conn.receiverSession ?? undefined}
+                                        onRemoteIdentityKeyChange={handleRemoteIdentityKeyChange}
+                                        onGroupControl={handleGroupControl}
+                                        deviceList={deviceList}
+                                        accountHandle={accountDeviceLink?.accountHandle}
+                                        deviceId={accountDeviceLink?.deviceId}
+                                    />
+                                </div>
                             </div>
                             {view === 'direct' && (
                                 <aside className="trust-drawer" aria-label="Conversation trust">

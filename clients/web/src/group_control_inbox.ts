@@ -1,0 +1,60 @@
+/**
+ * What this client does with a group control message it received.
+ *
+ * Control messages arrive in 1:1 mail. An invitation that can be believed is
+ * kept until the user joins or declines; an answer is recorded against the
+ * invitation this client sent. Everything else is ignored here. Who sent the
+ * message is the key the 1:1 session authenticated, never a field of it.
+ */
+
+import { bytesToBase64 } from './base64';
+import type { GroupControl } from './group_control';
+import { inviteFromControl, updateInviteState, withAnswer, withReceivedInvite } from './group_invites';
+import { loadGroupIndex } from './group_store';
+import type { StorageGate } from './storage';
+
+export interface ReceiveGroupControlArgs {
+    gate: StorageGate;
+    /** This client's own recipient ID. */
+    selfRecipientId: string;
+    control: GroupControl;
+    /** The identity key the 1:1 session authenticated for the message. */
+    senderKey: Uint8Array;
+    /** Milliseconds since the epoch. */
+    now: number;
+}
+
+/**
+ * Record a received control message. Resolves true when it changed what is
+ * stored, and false when it was ignored: an invitation that cannot be
+ * believed, one already held or answered, an answer nobody was waiting for.
+ * Rejects when the change could not be stored.
+ */
+export async function receiveGroupControl({
+    gate,
+    selfRecipientId,
+    control,
+    senderKey,
+    now,
+}: ReceiveGroupControlArgs): Promise<boolean> {
+    let isChanged = false;
+    if (control.type === 'invite') {
+        const invite = inviteFromControl(control, senderKey, selfRecipientId, now);
+        if (invite === null) return false;
+        const heldGroupIds = (await loadGroupIndex(gate)).groups.map((group) => group.id);
+        await updateInviteState(gate, (state) => {
+            const next = withReceivedInvite(state, invite, heldGroupIds);
+            isChanged = next !== state;
+            return next;
+        });
+        return isChanged;
+    }
+    if (control.type !== 'join' && control.type !== 'decline') return false;
+    const senderRecipientId = bytesToBase64(senderKey);
+    await updateInviteState(gate, (state) => {
+        const next = withAnswer(state, control, senderRecipientId);
+        isChanged = next !== state;
+        return next;
+    });
+    return isChanged;
+}

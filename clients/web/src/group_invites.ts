@@ -265,3 +265,29 @@ export async function loadInviteState(gate: StorageGate): Promise<InviteState> {
 export async function saveInviteState(gate: StorageGate, state: InviteState): Promise<void> {
     await gate.put(INVITES_STORE, INVITES_RECORD_ID, state);
 }
+
+const updates = new WeakMap<StorageGate, Promise<unknown>>();
+
+/**
+ * Change the stored state and resolve with the result. Changes to one store
+ * run one at a time, in the order they were asked for, so an invitation being
+ * sent and an answer arriving cannot overwrite each other. Nothing is written
+ * when `change` returns the state it was given.
+ */
+export function updateInviteState(
+    gate: StorageGate,
+    change: (state: InviteState) => InviteState,
+): Promise<InviteState> {
+    const run = async () => {
+        const state = await loadInviteState(gate);
+        const next = change(state);
+        if (next !== state) await saveInviteState(gate, next);
+        return next;
+    };
+    const result = (updates.get(gate) ?? Promise.resolve()).then(run);
+    updates.set(
+        gate,
+        result.catch(() => {}),
+    );
+    return result;
+}
