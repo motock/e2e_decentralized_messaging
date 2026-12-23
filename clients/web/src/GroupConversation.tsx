@@ -1,6 +1,7 @@
 import React from 'react';
 import { SealGlyph } from './design/SealGlyph';
 import { useGroupConversation } from './useGroupConversation';
+import { useLeaveGroup } from './useLeaveGroup';
 import { useRemovedFromGroup } from './useRemovedFromGroup';
 import { useSentInviteStatuses, type InviteStatus } from './useSentInviteStatuses';
 import type { IdentityHandle } from '../../../core/bindings/wasm/pkg/index.js';
@@ -160,6 +161,16 @@ export const GroupConversation: React.FC<GroupConversationProps> = ({
     // A client its group's creator removed keeps what it received, and is
     // offered nothing that would change or write to the group.
     const isRemoved = useRemovedFromGroup(storageGate, selfRecipientId, inviteRefreshToken);
+    // Leaving has the same effect here as being removed, and is said differently.
+    const { canLeave, isLeft, isCreatorTold, leave, isLeaving } = useLeaveGroup({
+        gate: storageGate,
+        identity: identityProp,
+        selfRecipientId,
+        transport: controlTransport,
+        refreshKey: inviteRefreshToken,
+    });
+    const [isConfirmingLeave, setIsConfirmingLeave] = React.useState(false);
+    const hasDeparted = isRemoved || isLeft;
 
     if (error) {
         return <div role="alert" className="group-error">Group conversation unavailable: {error}</div>;
@@ -177,7 +188,21 @@ export const GroupConversation: React.FC<GroupConversationProps> = ({
                 </button>
             ) : (
                 <>
-                    {isRemoved && (
+                    {isLeft && (
+                        <p data-testid="group-left-notice" className="group-removed-notice" role="status">
+                            You left this group. You can still read what you received, but you can no
+                            longer send to it.
+                            {!isCreatorTold && (
+                                <>
+                                    {' '}The creator could not be told, so the others still count you as a member.{' '}
+                                    <button onClick={leave} disabled={isLeaving} data-testid="tell-creator-button">
+                                        Tell the creator
+                                    </button>
+                                </>
+                            )}
+                        </p>
+                    )}
+                    {isRemoved && !isLeft && (
                         <p data-testid="group-removed-notice" className="group-removed-notice" role="status">
                             The creator of this group removed you from it. You can still read what you
                             received, but you can no longer send to it.
@@ -201,7 +226,7 @@ export const GroupConversation: React.FC<GroupConversationProps> = ({
                                         {INVITE_STATUS_TEXT[inviteStatuses.get(m.recipientId)!]}
                                     </span>
                                 )}
-                                {!isRemoved && (
+                                {!hasDeparted && (
                                     <button onClick={() => removePeer(m.recipientId)} data-testid={`remove-peer-${m.recipientId}`}>
                                         Remove
                                     </button>
@@ -212,7 +237,7 @@ export const GroupConversation: React.FC<GroupConversationProps> = ({
                             <div key={m.recipientId} className="member-chip">
                                 <SealGlyph value={m.recipientId} size={20} tone="neutral" title={`${m.recipientId}'s seal`} />
                                 <span className="member-chip-name">{m.recipientId}</span>
-                                {!isRemoved && (
+                                {!hasDeparted && (
                                     <button onClick={() => reAddPeer(m.recipientId)} data-testid={`add-peer-${m.recipientId}`}>
                                         Add
                                     </button>
@@ -220,7 +245,35 @@ export const GroupConversation: React.FC<GroupConversationProps> = ({
                             </div>
                         ))}
                     </div>
-                    {!isRemoved && <div className="group-peer-add">
+                    {canLeave && !isRemoved && (
+                        <div className="group-leave">
+                            {isConfirmingLeave ? (
+                                <>
+                                    <span className="group-leave-question">
+                                        Leave this group? You will need a new invitation to come back.
+                                    </span>
+                                    <button
+                                        onClick={() => {
+                                            setIsConfirmingLeave(false);
+                                            leave();
+                                        }}
+                                        disabled={isLeaving}
+                                        data-testid="confirm-leave-button"
+                                    >
+                                        Leave
+                                    </button>
+                                    <button onClick={() => setIsConfirmingLeave(false)} data-testid="cancel-leave-button">
+                                        Cancel
+                                    </button>
+                                </>
+                            ) : (
+                                <button onClick={() => setIsConfirmingLeave(true)} data-testid="leave-group-button">
+                                    Leave group
+                                </button>
+                            )}
+                        </div>
+                    )}
+                    {!hasDeparted && <div className="group-peer-add">
                         <input
                             value={peerIdInput}
                             onChange={(e) => setPeerIdInput(e.target.value)}
@@ -273,7 +326,7 @@ export const GroupConversation: React.FC<GroupConversationProps> = ({
                             ))
                         )}
                     </div>
-                    {!isRemoved && <div className="group-composer">
+                    {!hasDeparted && <div className="group-composer">
                         <input
                             value={input}
                             onChange={(e) => setInput(e.target.value)}

@@ -174,3 +174,16 @@
   border-left: 3px solid currentColor;
   font-size: 0.9rem;
 }
+
+/* The way out of a group someone else created. */
+.group-leave {
+  display: flex;
+  margin: 0 0 12px;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.group-leave-question {
+  font-size: 0.9rem;
+}
