@@ -326,3 +326,41 @@ describe('App uses every relay in the configured list', () => {
         );
     });
 });
+
+describe('App gives the group view a connection for invitations', () => {
+    /** Open the Group view and return the props App handed GroupConversation. */
+    async function openGroupView() {
+        render(<App />);
+        await waitFor(() => {
+            expect(screen.getByRole('button', { name: 'Group' })).toBeInTheDocument();
+        });
+        fireEvent.click(screen.getByRole('button', { name: 'Group' }));
+        await waitFor(() => {
+            expect(groupPropsHolder.props.length).toBeGreaterThan(0);
+        });
+        return groupPropsHolder.props[groupPropsHolder.props.length - 1];
+    }
+
+    test('an invitation sent on it is tagged kind "direct"', async () => {
+        const props = await openGroupView();
+
+        await props.controlTransport.sendEnvelope('wiring-recipient', new Uint8Array([1, 2, 3]));
+
+        const frame = WiringTestWebSocket.sent.find((r) => r.op === 'send_envelope');
+        expect(frame.kind).toBe('direct');
+    });
+
+    test('it is not the connection group messages are sent on', async () => {
+        const props = await openGroupView();
+
+        expect(props.controlTransport).not.toBe(props.sendTransport);
+    });
+
+    test('it cannot authenticate, because it has no signer', async () => {
+        const props = await openGroupView();
+
+        await expect(props.controlTransport.authenticate('wiring-recipient')).rejects.toThrow(
+            'relay auth: no signer configured',
+        );
+    });
+});

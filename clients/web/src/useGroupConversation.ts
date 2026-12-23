@@ -34,7 +34,11 @@ import {
     groupStateRecordId,
     loadGroupIndex,
     newGroupId,
+    replaceGroupId,
 } from './group_store';
+import { newGroupOrigin, saveGroupOrigin } from './group_origin';
+import { inviteToGroup } from './group_invite_send';
+import type { GroupControlTransport } from './group_control_send';
 import { encodeGroupPayload } from './group_wire';
 import { findFrameSender, openGroupFrame, readGroupPayload, signGroupFrame } from './group_message';
 
@@ -300,6 +304,12 @@ export interface UseGroupConversationArgs
      */
     onGroupListed?: () => void;
     /**
+     * A connection whose envelopes are delivered as direct messages, for the
+     * invitation sent to each person the group's creator adds. Without it no
+     * invitation is sent.
+     */
+    controlTransport?: GroupControlTransport;
+    /**
      * The sender's own account handle (the discovery key its signed device list
      * is published under). Defaults to `selfRecipientId`, which is the account
      * handle this app uses (`App.tsx` passes `identity.recipientId` as the
@@ -342,9 +352,12 @@ export function useGroupConversation({
     accountHandle,
     deviceId,
     onGroupListed,
+    controlTransport,
 }: UseGroupConversationArgs) {
     const onGroupListedRef = useRef(onGroupListed);
     onGroupListedRef.current = onGroupListed;
+    const controlTransportRef = useRef(controlTransport);
+    controlTransportRef.current = controlTransport;
     const [ready, setReady] = useState(false);
     const [error, setError] = useState<string | null>(null);
     const [selfIdentity, setSelfIdentity] = useState<InstanceType<typeof IdentityHandle> | null>(null);
@@ -970,7 +983,29 @@ export function useGroupConversation({
         // A listed group with nothing loaded (it never got a member) is reused,
         // so creating again does not pile up empty groups in the list.
         const isReusingListedGroup = activeGroupIdRef.current !== null && !groupRef.current;
-        if (gate && loadedRef.current && !isReusingListedGroup) {
+        // The ID is derived from this client's key and a fresh salt, so a
+        // person invited later can check who made the group. A group whose ID
+        // cannot be derived still works, but nobody can be invited to it.
+        let made: ReturnType<typeof newGroupOrigin> | null = null;
+        try {
+            if (selfRecipientId) made = newGroupOrigin(selfRecipientId);
+        } catch {
+            console.warn('group: no ID could be derived, so this group cannot send invitations');
+        }
+        if (gate && loadedRef.current && made) {
+            // A listed group that is reused has nothing stored but its name,
+            // and takes the derived ID in place of the one it was listed with.
+            const { groupId, origin } = made;
+            const listedId = isReusingListedGroup ? activeGroupIdRef.current : null;
+            activeGroupIdRef.current = groupId;
+            groupListedRef.current = saveGroupOrigin(gate, groupId, origin)
+                .then(async () => {
+                    if (listedId !== null) await replaceGroupId(gate, listedId, groupId);
+                    else await addGroup(gate, DEFAULT_GROUP_NAME, groupId);
+                    onGroupListedRef.current?.();
+                });
+            groupListedRef.current.catch(() => {});
+        } else if (gate && loadedRef.current && !isReusingListedGroup) {
             const groupId = newGroupId();
             activeGroupIdRef.current = groupId;
             groupListedRef.current = addGroup(gate, DEFAULT_GROUP_NAME, groupId).then(() => {
@@ -982,6 +1017,30 @@ export function useGroupConversation({
         setRealMembers([]);
         setMessages([]);
         void persistGroupState([], newGroup);
+    };
+
+    // Invite a person who was just added. Only a group's creator invites
+    // (inviteToGroup sends nothing for any other group). The person is in the
+    // group either way, so a failed invitation is reported, not undone.
+    const inviteMember = async (recipientId: string, members: RealMember[]) => {
+        const gate = gateRef.current;
+        const groupId = activeGroupIdRef.current;
+        const transport = controlTransportRef.current;
+        if (!gate || !groupId || !transport || !selfIdentity || !selfRecipientId) return;
+        try {
+            await groupListedRef.current;
+            await inviteToGroup({
+                gate,
+                identity: selfIdentity,
+                selfRecipientId,
+                groupId,
+                members: [selfRecipientId, ...members.map((member) => member.recipientId)],
+                recipientId,
+                transport,
+            });
+        } catch {
+            setPeerError('Added, but the invitation could not be sent. Remove them and add them again to retry.');
+        }
     };
 
     // Add a real peer by recipient ID: look up their prekey bundle via the
@@ -1003,6 +1062,7 @@ export function useGroupConversation({
             setRemovedRealMembers((prev) => prev.filter((m) => m.recipientId !== trimmedId));
             setPeerIdInput('');
             void persistGroupState(updatedMembers, newGroup);
+            await inviteMember(trimmedId, updatedMembers);
             return;
         }
 
@@ -1053,6 +1113,7 @@ export function useGroupConversation({
             setRealMembers(updatedMembers);
             setPeerIdInput('');
             void persistGroupState(updatedMembers, newGroup);
+            await inviteMember(trimmedId, updatedMembers);
         } catch (e) {
             setPeerError(e instanceof Error ? e.message : String(e));
         } finally {
@@ -1108,6 +1169,7 @@ export function useGroupConversation({
         setRealMembers(updatedMembers);
         setRemovedRealMembers((prev) => prev.filter((m) => m.recipientId !== recipientId));
         void persistGroupState(updatedMembers, newGroup);
+        void inviteMember(recipientId, updatedMembers);
     };
 
     const send = async () => {

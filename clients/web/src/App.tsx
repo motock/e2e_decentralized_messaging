@@ -868,6 +868,17 @@ export default function App({ deviceList: deviceListProp }: { deviceList?: Devic
         if (prev && prev !== groupSendTransport) prev.close();
     }, [groupSendTransport]);
 
+    // An invitation to a group is a direct message to the invited person, so
+    // it goes out tagged 'direct' for their direct-message loop to pick up.
+    // Like the other send sockets, this one never authenticates.
+    const groupControlTransport = React.useMemo(() => connectRelays(splitRelayList(relayUrl), 'direct'), [relayUrl]);
+    const prevGroupControlTransportRef = React.useRef<RelayOps | null>(null);
+    React.useEffect(() => {
+        const prev = prevGroupControlTransportRef.current;
+        prevGroupControlTransportRef.current = groupControlTransport;
+        if (prev && prev !== groupControlTransport) prev.close();
+    }, [groupControlTransport]);
+
     const handleRelayUrlChange = React.useCallback((url: string) => {
         const urls = splitRelayList(url);
         if (urls.length > 1) {
@@ -1009,6 +1020,7 @@ export default function App({ deviceList: deviceListProp }: { deviceList?: Devic
                                             storageGate={sessionGate}
                                             transport={groupTransport}
                                             sendTransport={groupSendTransport}
+                                            controlTransport={groupControlTransport}
                                             onGroupListed={refreshGroupList}
                                         />
                                     </div>
