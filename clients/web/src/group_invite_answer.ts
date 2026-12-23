@@ -17,7 +17,8 @@ import { sendGroupControl, type GroupControlTransport } from './group_control_se
 import { recipientIdToPublicBytes } from './identity';
 import { loadInviteState, updateInviteState, withAnsweredInvite, type PendingInvite } from './group_invites';
 import { saveGroupOrigin } from './group_origin';
-import { removedAtRevision, storePublishedMembers } from './group_membership';
+import { clearLeftGroup, departedAtRevision } from './group_leave';
+import { storePublishedMembers } from './group_membership';
 import { addGroup, groupStateRecordId, loadGroupIndex, setActiveGroup } from './group_store';
 import type { StorageGate } from './storage';
 
@@ -81,12 +82,12 @@ export async function joinInvitedGroup(args: AnswerInviteArgs): Promise<AnswerOu
 
     if ((await loadGroupIndex(gate)).groups.some((group) => group.id === groupId)) {
         // Nothing is written over a group this client already holds, unless
-        // its creator removed this client and then invited it again. Then the
+        // it left or was removed and its creator then invited it again. Then the
         // group it has is kept, and the invitation's list becomes the
         // creator's list it holds: the group view adds and removes members to
         // match, and no longer counts this client as removed.
-        const removedAt = await removedAtRevision(gate, groupId, selfRecipientId);
-        if (removedAt === null || invite.revision <= removedAt) throw new Error('group already exists');
+        const departedAt = await departedAtRevision(gate, groupId, selfRecipientId);
+        if (departedAt === null || invite.revision <= departedAt) throw new Error('group already exists');
         // The list before the revision, as when a list is accepted.
         await storePublishedMembers(gate, groupId, {
             version: 1,
@@ -99,6 +100,7 @@ export async function joinInvitedGroup(args: AnswerInviteArgs): Promise<AnswerOu
             salt: invite.salt,
             revision: invite.revision,
         });
+        await clearLeftGroup(gate, groupId);
         await setActiveGroup(gate, groupId);
         await updateInviteState(gate, (state) => withAnsweredInvite(state, groupId, inviteId));
         return tellCreator(args, invite, 'join');

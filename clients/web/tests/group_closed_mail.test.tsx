@@ -222,3 +222,45 @@ describe('mail for a group that is not open', () => {
         expect(screen.queryByText('for nobody here')).not.toBeInTheDocument();
     });
 });
+
+describe('group mail for a group this client left', () => {
+    const LEFT = { version: 1, revision: 1, isCreatorTold: true };
+
+    test('is not kept for a closed group', async () => {
+        const { closedMember, messageFor, deliver, closedGroupMessages } = await clientWithTwoGroups();
+        store().set(`group-left:${CLOSED_GROUP_ID}`, LEFT);
+
+        await deliver(messageFor(closedMember, CLOSED_GROUP_ID, 'after I left'));
+
+        expect(closedGroupMessages()).toEqual([]);
+        expect(screen.queryByText('after I left')).not.toBeInTheDocument();
+    });
+
+    test('is not shown in the open group', async () => {
+        const { openMember, openGroupId, messageFor, deliver } = await clientWithTwoGroups();
+        store().set(`group-left:${openGroupId}`, LEFT);
+
+        await deliver(messageFor(openMember, openGroupId, 'after I left'));
+
+        expect(screen.queryByText('after I left')).not.toBeInTheDocument();
+        expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    });
+
+    test('is still shown in the open group when it is another group that was left', async () => {
+        const { openMember, openGroupId, messageFor, deliver } = await clientWithTwoGroups();
+        store().set(`group-left:${CLOSED_GROUP_ID}`, LEFT);
+
+        await deliver(messageFor(openMember, openGroupId, 'still here'));
+
+        expect(screen.getByText('still here')).toBeInTheDocument();
+    });
+
+    test('is still kept for a closed group when the record of leaving is damaged', async () => {
+        const { closedMember, messageFor, deliver, closedGroupMessages } = await clientWithTwoGroups();
+        store().set(`group-left:${CLOSED_GROUP_ID}`, { version: 1 });
+
+        await deliver(messageFor(closedMember, CLOSED_GROUP_ID, 'kept'));
+
+        expect(closedGroupMessages().map((message) => message.plaintext)).toEqual(['kept']);
+    });
+});

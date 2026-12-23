@@ -41,6 +41,7 @@ import { inviteToGroup } from './group_invite_send';
 import { loadPublishedMembers, publishMembers } from './group_membership';
 import { withPublishedMembers } from './group_membership_apply';
 import { openClosedGroupMessage, storeClosedGroupMessage } from './group_closed_inbox';
+import { loadLeftGroup } from './group_leave';
 import type { GroupControlTransport } from './group_control_send';
 import { encodeGroupPayload } from './group_wire';
 import { findFrameSender, openGroupFrame, readGroupPayload, signGroupFrame } from './group_message';
@@ -890,6 +891,10 @@ export function useGroupConversation({
                         return;
                     }
                 }
+
+                // What is sent to a group this client left is not read.
+                const openGroupId = activeGroupIdRef.current;
+                if (closedGate && openGroupId && (await loadLeftGroup(closedGate, openGroupId)) !== null) return;
 
                 // Decrypt — fail closed. A tampered/corrupted envelope throws
                 // here; we surface a warning and never render any plaintext.

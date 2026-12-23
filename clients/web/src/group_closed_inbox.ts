@@ -9,6 +9,7 @@
  */
 
 import { group_decrypt, type GroupHandle, type IdentityHandle } from '../../../core/bindings/wasm/pkg/index.js';
+import { loadLeftGroup } from './group_leave';
 import { findFrameSender, readGroupPayload } from './group_message';
 import { validatedHeldDeviceLists } from './group_state';
 import { groupMessagesRecordId, groupStateRecordId, loadGroupIndex } from './group_store';
@@ -67,6 +68,8 @@ export async function openClosedGroupMessage(
 ): Promise<ClosedGroupMessage | 'not-held' | null> {
     const index = await loadGroupIndex(gate);
     if (!index.groups.some((held) => held.id === frame.groupId)) return 'not-held';
+    // What is sent to a group this client left is not read.
+    if ((await loadLeftGroup(gate, frame.groupId)) !== null) return null;
 
     const record = await gate.get(STATE_STORE, groupStateRecordId(frame.groupId));
     const members = storedMembers(record);
