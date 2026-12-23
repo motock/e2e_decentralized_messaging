@@ -91,6 +91,9 @@ function key(seed: number): Uint8Array {
     return bytes;
 }
 
+/** A member's recipient ID: the base64 of the identity key its bundle carries. */
+const ALICE = btoa(String.fromCharCode(...key(0xa1)));
+
 /** A packed `u64_le(version) || entries` buffer, as `verify_device_list` returns. */
 function verifiedList(
     version: number,
@@ -156,7 +159,7 @@ async function runSend(options: {
     };
 
     const blobs: Record<string, Uint8Array> = {};
-    if (options.aliceListAvailable !== false) blobs.alice = new Uint8Array([0xde, 0xad]);
+    if (options.aliceListAvailable !== false) blobs[ALICE] = new Uint8Array([0xde, 0xad]);
 
     const identity = new (class {
         constructor(public bytes: Uint8Array) {}
@@ -183,7 +186,7 @@ async function runSend(options: {
     act(() => result.current.createGroup());
     await waitFor(() => expect(result.current.group).not.toBeNull());
 
-    act(() => result.current.setPeerIdInput('alice'));
+    act(() => result.current.setPeerIdInput(ALICE));
     await act(async () => {
         await result.current.addPeer();
     });
@@ -224,10 +227,10 @@ describe('GF-3 group device fan-out', () => {
     it('seals the one ciphertext separately to each device of a two-device member', async () => {
         const { sent } = await runSend({});
 
-        expect(sent.map((s) => s.address).sort()).toEqual(['alice', 'alice:2']);
+        expect(sent.map((s) => s.address).sort()).toEqual([ALICE, `${ALICE}:2`]);
         const byAddress = new Map(sent.map((s) => [s.address, Array.from(s.ciphertext)]));
-        expect(unsealed(byAddress.get('alice'))).toEqual({ sealedTo: key(0xa1), ciphertext: CIPHERTEXT });
-        expect(unsealed(byAddress.get('alice:2'))).toEqual({ sealedTo: key(0xa2), ciphertext: CIPHERTEXT });
+        expect(unsealed(byAddress.get(ALICE))).toEqual({ sealedTo: key(0xa1), ciphertext: CIPHERTEXT });
+        expect(unsealed(byAddress.get(`${ALICE}:2`))).toEqual({ sealedTo: key(0xa2), ciphertext: CIPHERTEXT });
     });
 
     it('calls group_encrypt once and seal_for_identity once per device', async () => {
@@ -267,7 +270,7 @@ describe('GF-3 group device fan-out', () => {
 
         const { sent } = await runSend({});
 
-        expect(sent.map((s) => s.address)).toEqual(['alice']);
+        expect(sent.map((s) => s.address)).toEqual([ALICE]);
     });
 
     it("sends once to the sender's own second device", async () => {
@@ -313,7 +316,7 @@ describe('GF-3 group device fan-out', () => {
         });
 
         // The own device was still attempted...
-        expect(sent.map((s) => s.address).sort()).toEqual(['alice', 'alice:2', 'me:3']);
+        expect(sent.map((s) => s.address).sort()).toEqual([ALICE, `${ALICE}:2`, 'me:3']);
         // ...but its failure is not a member failure: every real member got it.
         const message = result.current.messages.at(-1);
         expect(message?.sendStatus).toBe('sent');
@@ -329,7 +332,7 @@ describe('GF-3 group device fan-out', () => {
                 { deviceId: 3, identityKey: key(0x13), bundleBytes: new Uint8Array([0x01]) },
             ],
             sendEnvelope: async (address) => {
-                if (address === 'me:3' || address === 'alice:2') {
+                if (address === 'me:3' || address === `${ALICE}:2`) {
                     throw new Error('relay unavailable');
                 }
             },
@@ -360,11 +363,11 @@ describe('GF-3 group device fan-out', () => {
     it('reports partial when one device fails while the other still receives', async () => {
         const { sent, result } = await runSend({
             sendEnvelope: async (address) => {
-                if (address === 'alice:2') throw new Error('relay unavailable');
+                if (address === `${ALICE}:2`) throw new Error('relay unavailable');
             },
         });
 
-        expect(sent.map((s) => s.address).sort()).toEqual(['alice', 'alice:2']);
+        expect(sent.map((s) => s.address).sort()).toEqual([ALICE, `${ALICE}:2`]);
         const message = result.current.messages.at(-1);
         expect(message?.sendStatus).toBe('partial');
         expect(message?.sendFailures).toBe(1);
@@ -401,7 +404,7 @@ describe('GF-3 group device fan-out', () => {
         const { sent, result } = await runSend({ aliceListAvailable: false });
 
         // The bare fallback address is the only one, and it is delivered to.
-        expect(sent.map((s) => s.address)).toEqual(['alice']);
+        expect(sent.map((s) => s.address)).toEqual([ALICE]);
         const message = result.current.messages.at(-1);
         expect(message?.sendStatus).toBe('sent');
         // A single-device account publishes no list, so this is not a gap
@@ -418,7 +421,7 @@ describe('GF-3 group device fan-out', () => {
         try {
             await runSend({
                 sendEnvelope: async (address) => {
-                    if (address === 'alice:2') throw new Error('relay unavailable');
+                    if (address === `${ALICE}:2`) throw new Error('relay unavailable');
                 },
             });
 

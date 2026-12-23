@@ -216,10 +216,11 @@ const selfRecipientId = 'self-recipient-id';
 // identity key, exactly as the relay would.
 const peerAIdentity = generate_identity();
 const peerBIdentity = generate_identity();
-const peerAId = 'peer-a-recipient-id';
-const peerBId = 'peer-b-recipient-id';
 const peerAPublic = peerAIdentity.public_bytes();
 const peerBPublic = peerBIdentity.public_bytes();
+// A recipient ID is the base64 of its owner's identity key.
+const peerAId = btoa(String.fromCharCode(...peerAPublic));
+const peerBId = btoa(String.fromCharCode(...peerBPublic));
 
 /**
  * A transport whose lookupPrekey returns the peer's identity key bytes
@@ -379,6 +380,39 @@ describe('GroupConversation', () => {
 
         expect(await screen.findByRole('alert')).toHaveTextContent('This key already belongs to a member of the group');
         expect(screen.queryByTestId('member-copy-of-peer-a')).not.toBeInTheDocument();
+    });
+
+    test('should_refuse_a_member_when_the_relay_returns_another_key_for_that_id', async () => {
+        const transport = makeTransport();
+        // The relay answers a lookup of peer A with peer B's key.
+        transport.lookupPrekey.mockImplementation(async () => peerBPublic);
+        renderGroup(transport);
+        fireEvent.click(await screen.findByTestId('create-group-button'));
+        await waitFor(() => expect(screen.getByTestId('member-list')).toBeInTheDocument());
+
+        fireEvent.change(screen.getByTestId('group-peer-id-input'), { target: { value: peerAId } });
+        fireEvent.click(screen.getByTestId('add-peer-button'));
+
+        expect(await screen.findByRole('alert')).toHaveTextContent(
+            'The relay returned a key that does not belong to this recipient ID',
+        );
+        expect(screen.queryByTestId(`member-${peerAId}`)).not.toBeInTheDocument();
+    });
+
+    test('should_refuse_a_member_whose_id_is_not_a_recipient_id', async () => {
+        const transport = makeTransport();
+        transport.lookupPrekey.mockImplementation(async () => peerAPublic);
+        renderGroup(transport);
+        fireEvent.click(await screen.findByTestId('create-group-button'));
+        await waitFor(() => expect(screen.getByTestId('member-list')).toBeInTheDocument());
+
+        fireEvent.change(screen.getByTestId('group-peer-id-input'), { target: { value: 'peer-a' } });
+        fireEvent.click(screen.getByTestId('add-peer-button'));
+
+        expect(await screen.findByRole('alert')).toHaveTextContent(
+            'The relay returned a key that does not belong to this recipient ID',
+        );
+        expect(screen.queryByTestId('member-peer-a')).not.toBeInTheDocument();
     });
 
     test('a removed real peer cannot decrypt a message sent after their removal', async () => {

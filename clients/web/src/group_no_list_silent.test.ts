@@ -77,6 +77,9 @@ function key(seed: number): Uint8Array {
     return bytes;
 }
 
+/** A member's recipient ID: the base64 of the identity key its bundle carries. */
+const ALICE = btoa(String.fromCharCode(...key(0xa1)));
+
 /** A packed `u64_le(version) || entries` buffer, as `verify_device_list` returns. */
 function verifiedList(
     version: number,
@@ -127,7 +130,7 @@ async function runSend(options: {
     };
 
     const blobs: Record<string, Uint8Array> = {};
-    if (options.aliceListAvailable !== false) blobs.alice = new Uint8Array([0xde, 0xad]);
+    if (options.aliceListAvailable !== false) blobs[ALICE] = new Uint8Array([0xde, 0xad]);
 
     const identity = new (class {
         constructor(public bytes: Uint8Array) {}
@@ -153,7 +156,7 @@ async function runSend(options: {
     act(() => result.current.createGroup());
     await waitFor(() => expect(result.current.group).not.toBeNull());
 
-    act(() => result.current.setPeerIdInput('alice'));
+    act(() => result.current.setPeerIdInput(ALICE));
     await act(async () => {
         await result.current.addPeer();
     });
@@ -202,7 +205,7 @@ describe('WB-13 group send and members with no device list', () => {
     it('should_still_deliver_to_the_bare_address_of_a_member_with_no_list', async () => {
         const { sent, result } = await runSend({ aliceListAvailable: false });
 
-        expect(sent.map((s) => s.address)).toEqual(['alice']);
+        expect(sent.map((s) => s.address)).toEqual([ALICE]);
         expect(result.current.messages.at(-1)?.sendStatus).toBe('sent');
     });
 
@@ -213,7 +216,7 @@ describe('WB-13 group send and members with no device list', () => {
 
         const { sent, result } = await runSend({});
 
-        expect(sent.map((s) => s.address)).toEqual(['alice']);
+        expect(sent.map((s) => s.address)).toEqual([ALICE]);
         expect(result.current.sendError).toBe(PRIMARY_ONLY_NOTE);
     });
 
@@ -222,14 +225,14 @@ describe('WB-13 group send and members with no device list', () => {
 
         const { sent, result } = await runSend({});
 
-        expect(sent.map((s) => s.address)).toEqual(['alice']);
+        expect(sent.map((s) => s.address)).toEqual([ALICE]);
         expect(result.current.sendError).toBe(PRIMARY_ONLY_NOTE);
     });
 
     it('should_show_no_warning_when_a_member_list_is_usable', async () => {
         const { sent, result } = await runSend({});
 
-        expect(sent.map((s) => s.address).sort()).toEqual(['alice', 'alice:2']);
+        expect(sent.map((s) => s.address).sort()).toEqual([ALICE, `${ALICE}:2`]);
         expect(result.current.sendError).toBeNull();
     });
 });

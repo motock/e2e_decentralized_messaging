@@ -75,7 +75,7 @@ function key(seed: number): Uint8Array {
 const GROUP_ID = 'c'.repeat(32);
 const STATE_ID = /^group-state:[0-9a-f]{32}$/;
 const MESSAGES_ID = /^group-messages:[0-9a-f]{32}$/;
-const ALICE = { recipientId: 'alice', publicBytes: Array.from(key(0xa1)) };
+const ALICE = { recipientId: btoa(String.fromCharCode(...key(0xa1))), publicBytes: Array.from(key(0xa1)) };
 
 interface Write {
     store: string;
@@ -223,7 +223,7 @@ describe('loading a stored group', () => {
 
         const view = await renderReady(gate);
 
-        await waitFor(() => expect(view.result.current.realMembers.map((m) => m.recipientId)).toEqual(['alice']));
+        await waitFor(() => expect(view.result.current.realMembers.map((m) => m.recipientId)).toEqual([ALICE.recipientId]));
     });
 
     it('restores the history of the open group from its own record', async () => {
@@ -263,7 +263,7 @@ describe('loading a stored group', () => {
         const gate = makeGate();
         const first = await renderReady(gate);
         await createGroup(first, gate);
-        act(() => first.result.current.setPeerIdInput('alice'));
+        act(() => first.result.current.setPeerIdInput(ALICE.recipientId));
         await act(async () => {
             await first.result.current.addPeer();
         });
@@ -272,7 +272,7 @@ describe('loading a stored group', () => {
 
         const second = await renderReady(gate);
 
-        await waitFor(() => expect(second.result.current.realMembers.map((m) => m.recipientId)).toEqual(['alice']));
+        await waitFor(() => expect(second.result.current.realMembers.map((m) => m.recipientId)).toEqual([ALICE.recipientId]));
         expect(storedIndex(gate)!.groups).toHaveLength(1);
     });
 
@@ -301,7 +301,7 @@ describe('the group an older build stored', () => {
     it('is restored with its members', async () => {
         const view = await renderReady(gateWithOldGroup());
 
-        await waitFor(() => expect(view.result.current.realMembers.map((m) => m.recipientId)).toEqual(['alice']));
+        await waitFor(() => expect(view.result.current.realMembers.map((m) => m.recipientId)).toEqual([ALICE.recipientId]));
     });
 
     it('is restored with its history', async () => {

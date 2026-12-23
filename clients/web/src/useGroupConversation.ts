@@ -8,6 +8,7 @@ import type { GroupConversationProps, GroupTransport } from './GroupConversation
 import type { DeviceListEntry } from './Conversation';
 import type { DiscoveryTransport } from './discovery';
 import { bytesToBase64 } from './base64';
+import { recipientIdToPublicBytes } from './identity';
 import {
     resolveGroupRecipients,
     isWellFormedIdentityKey,
@@ -1021,6 +1022,16 @@ export function useGroupConversation({
             // must have exactly one member it can be from.
             if (realMembers.some((m) => bytesEqual(m.publicBytes, identityKey))) {
                 setPeerError('This key already belongs to a member of the group');
+                return;
+            }
+
+            // A recipient ID is its owner's identity key, so the relay's answer
+            // can be checked against what the user typed. Without this a relay
+            // could hand back someone else's bundle and put that person in the
+            // group under this ID.
+            const namedKey = recipientIdToPublicBytes(trimmedId);
+            if (namedKey === null || !bytesEqual(namedKey, identityKey)) {
+                setPeerError('The relay returned a key that does not belong to this recipient ID');
                 return;
             }
 
