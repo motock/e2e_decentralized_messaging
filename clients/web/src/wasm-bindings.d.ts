@@ -72,6 +72,14 @@ declare module '*/core/bindings/wasm/pkg/index.js' {
   export function decrypt_message(session: SessionHandle, envelope: Uint8Array): Uint8Array;
   export function encrypt_message_sealed(session: SessionHandle, plaintext: Uint8Array): Uint8Array;
   export function decrypt_message_sealed(session: SessionHandle, sealed: Uint8Array): Uint8Array;
+  export class SealedMessage {
+    private constructor();
+    readonly plaintext: Uint8Array;
+    /** The sending device's 33-byte identity key, as the session authenticated it. */
+    readonly sender_identity_key: Uint8Array;
+    free(): void;
+  }
+  export function decrypt_message_sealed_with_sender(session: SessionHandle, sealed: Uint8Array): SealedMessage;
   export function seal_for_identity(recipientIdentityKey: Uint8Array, inner: Uint8Array): Uint8Array;
   export function open_sealed_for_identity(identity: IdentityHandle, sealed: Uint8Array): Uint8Array;
 
