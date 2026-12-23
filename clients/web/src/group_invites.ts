@@ -64,7 +64,8 @@ export interface SentInvite {
     groupId: string;
     recipientId: string;
     inviteId: string;
-    status: 'invited' | 'joined' | 'declined';
+    /** `left`: they told this client they left, and are still to be taken out of the group. */
+    status: 'invited' | 'joined' | 'declined' | 'left';
 }
 
 export interface InviteState {
@@ -198,6 +199,31 @@ export function withAnswer(state: InviteState, control: GroupControl, senderReci
     return { ...state, sent: state.sent.map((entry) => (entry === sent ? { ...entry, status } : entry)) };
 }
 
+/**
+ * The state after `senderRecipientId` said they left a group. It counts on
+ * the same terms as an answer: the group, the invite ID and the sender are
+ * the ones this client invited. Someone still shown as invited may leave too:
+ * the message saying they joined may never have arrived. Someone who declined
+ * was never in the group and cannot leave it.
+ */
+export function withLeave(state: InviteState, control: GroupControl, senderRecipientId: string): InviteState {
+    if (control.type !== 'leave') return state;
+    const sent = state.sent.find(
+        (entry) =>
+            entry.groupId === control.groupId &&
+            entry.inviteId === control.inviteId &&
+            entry.recipientId === senderRecipientId,
+    );
+    if (sent === undefined || (sent.status !== 'invited' && sent.status !== 'joined')) return state;
+    return { ...state, sent: state.sent.map((entry) => (entry === sent ? { ...entry, status: 'left' } : entry)) };
+}
+
+/** The state without the invitation this client sent with `inviteId` for a group. */
+export function withoutSentInvite(state: InviteState, groupId: string, inviteId: string): InviteState {
+    const sent = state.sent.filter((entry) => !(entry.groupId === groupId && entry.inviteId === inviteId));
+    return sent.length === state.sent.length ? state : { ...state, sent };
+}
+
 function validatedPendingInvite(raw: unknown): PendingInvite | null {
     if (typeof raw !== 'object' || raw === null) return null;
     const { groupId, salt, inviteId, revision, name, members, creatorId, receivedAt } = raw as Record<string, unknown>;
@@ -219,7 +245,7 @@ function validatedSentInvite(raw: unknown): SentInvite | null {
     if (typeof raw !== 'object' || raw === null) return null;
     const { groupId, recipientId, inviteId, status } = raw as Record<string, unknown>;
     if (!isGroupId(groupId) || !isGroupId(inviteId) || !isRecipientId(recipientId)) return null;
-    if (status !== 'invited' && status !== 'joined' && status !== 'declined') return null;
+    if (status !== 'invited' && status !== 'joined' && status !== 'declined' && status !== 'left') return null;
     return { groupId, recipientId, inviteId, status };
 }
 
