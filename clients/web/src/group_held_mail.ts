@@ -20,6 +20,9 @@ import type { StorageGate } from './storage';
 /** The most messages kept waiting for one group; later ones are not kept. */
 export const MAX_HELD_PER_GROUP = 32;
 
+/** What the user is told when mail arrives for a group this client is neither in nor invited to. */
+export const NOT_JOINED_NOTICE = 'A message arrived for a group this device has not joined. It was not read.';
+
 const HELD_STORE = 'session' as const;
 const HELD_RECORD_ID = 'group-held-mail';
 

@@ -287,3 +287,57 @@ describe('kept group mail once this client has joined the group', () => {
         expect(joinedGroupTexts()).toEqual([]);
     });
 });
+
+describe('group mail for a group this client is neither in nor invited to', () => {
+    test('is said to be for a group not joined', async () => {
+        const { stranger, messageFor, deliver } = await clientWithAnInvitation();
+
+        await deliver(messageFor(stranger, UNKNOWN_GROUP_ID, 'for nobody here'));
+
+        expect(screen.getByRole('alert')).toHaveTextContent(
+            'A message arrived for a group this device has not joined. It was not read.',
+        );
+    });
+
+    test('is not shown or stored', async () => {
+        const { stranger, messageFor, deliver } = await clientWithAnInvitation();
+
+        await deliver(messageFor(stranger, UNKNOWN_GROUP_ID, 'for nobody here'));
+
+        expect(screen.queryByText('for nobody here')).not.toBeInTheDocument();
+        expect(store().has(`group-messages:${UNKNOWN_GROUP_ID}`)).toBe(false);
+    });
+
+    test('is not called tampering', async () => {
+        const { stranger, messageFor, deliver } = await clientWithAnInvitation();
+
+        await deliver(messageFor(stranger, UNKNOWN_GROUP_ID, 'for nobody here'));
+
+        expect(screen.getByRole('alert')).not.toHaveTextContent(/tampered|not from a member/i);
+    });
+
+    test('stops being said once a message for the open group arrives', async () => {
+        const { openMember, stranger, messageFor, deliver } = await clientWithAnInvitation();
+        const openGroupId = (store().get('group-index') as { activeId: string }).activeId;
+        await deliver(messageFor(stranger, UNKNOWN_GROUP_ID, 'for nobody here'));
+
+        await deliver(messageFor(openMember, openGroupId, 'for the open group'));
+
+        expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    });
+});
+
+describe('group mail for an invited group when too much is already waiting', () => {
+    test('is dropped without a notice', async () => {
+        const { creator, messageFor, deliver, keptCount } = await clientWithAnInvitation();
+        store().set('group-held-mail', {
+            version: 1,
+            held: Array.from({ length: 32 }, (_, i) => ({ groupId: INVITED_GROUP_ID, envelope: btoa(String(i)) })),
+        });
+
+        await deliver(messageFor(creator, INVITED_GROUP_ID, 'one too many'));
+
+        expect(keptCount()).toBe(32);
+        expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    });
+});

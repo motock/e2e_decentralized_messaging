@@ -41,7 +41,7 @@ import { inviteToGroup } from './group_invite_send';
 import { loadPublishedMembers, publishMembers } from './group_membership';
 import { withPublishedMembers } from './group_membership_apply';
 import { openClosedGroupMessage, storeClosedGroupMessage } from './group_closed_inbox';
-import { holdGroupMail, takeHeldGroupMail } from './group_held_mail';
+import { holdGroupMail, NOT_JOINED_NOTICE, takeHeldGroupMail } from './group_held_mail';
 import { loadLeftGroup } from './group_leave';
 import type { GroupControlTransport } from './group_control_send';
 import { encodeGroupPayload } from './group_wire';
@@ -900,10 +900,18 @@ export function useGroupConversation({
                     }
                     // Mail for a group this client is invited to waits, unread,
                     // for the answer. It may be delivered again after that.
-                    if ((await holdGroupMail(closedGate, frame.groupId, envelope)) === 'held') {
+                    const kept = await holdGroupMail(closedGate, frame.groupId, envelope);
+                    if (kept === 'held') {
                         seenEnvelopesRef.current.delete(envelopeKey);
-                        return;
+                    } else if (kept === 'full') {
+                        console.warn('group message for a group not joined yet; too many are waiting, discarded');
+                    } else {
+                        // Not this client's to read. It says nothing about the
+                        // open group, so it is not called tampering.
+                        console.warn('group message for a group this client has not joined; discarded');
+                        setDecryptionWarning(NOT_JOINED_NOTICE);
                     }
+                    return;
                 }
 
                 // What is sent to a group this client left is not read.
