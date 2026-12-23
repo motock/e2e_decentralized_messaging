@@ -373,3 +373,87 @@ describe("the creator's view when a person is added", () => {
         expect(screen.getByTestId(`member-${CAROL}`)).toBeInTheDocument();
     });
 });
+
+describe("the creator's view when a person is removed", () => {
+    test('sends the remaining members and the removed person the list without them, at a new revision', async () => {
+        const gate = makeGate();
+        const control = makeControlTransport();
+        render(groupView(gate, 0, control));
+        await createGroup();
+        await addPeer(BOB);
+        await addPeer(CAROL);
+        await waitFor(() => expect(membersSent(control)).toHaveLength(1));
+        const invite = control.sent.find((sent) => sent.recipientId === CAROL)?.control as { revision: number };
+
+        fireEvent.click(screen.getByTestId(`remove-peer-${CAROL}`));
+
+        await waitFor(() => expect(membersSent(control)).toHaveLength(3));
+        expect(membersSent(control).slice(1)).toMatchObject([
+            { recipientId: BOB, control: { revision: invite.revision + 1, members: [SELF, BOB] } },
+            { recipientId: CAROL, control: { revision: invite.revision + 1, members: [SELF, BOB] } },
+        ]);
+    });
+
+    test('gives a removal and the invitation that follows it different revisions', async () => {
+        const gate = makeGate();
+        const control = makeControlTransport();
+        render(groupView(gate, 0, control));
+        await createGroup();
+        await addPeer(BOB);
+        await waitFor(() => expect(control.sent).toHaveLength(1));
+
+        fireEvent.click(screen.getByTestId(`remove-peer-${BOB}`));
+        fireEvent.click(await screen.findByTestId(`add-peer-${BOB}`));
+
+        await waitFor(() => expect(control.sent).toHaveLength(3));
+        expect(control.sent.map((sent) => sent.control)).toMatchObject([
+            { type: 'invite', revision: 1 },
+            { type: 'members', revision: 2, members: [SELF] },
+            { type: 'invite', revision: 3, members: [SELF, BOB] },
+        ]);
+    });
+
+    test('sends no list from a member who is not the creator', async () => {
+        const gate = await gateAfterJoining();
+        const control = makeControlTransport();
+        render(groupView(gate, 0, control));
+
+        fireEvent.click(await screen.findByTestId(`remove-peer-${BOB}`));
+
+        await waitFor(() => expect(screen.queryByTestId(`member-${BOB}`)).not.toBeInTheDocument());
+        await new Promise((resolve) => setTimeout(resolve, 50));
+        expect(control.sent).toEqual([]);
+    });
+
+    test('says so when someone could not be told, and keeps the person removed', async () => {
+        const gate = makeGate();
+        const control = makeControlTransport();
+        render(groupView(gate, 0, control));
+        await createGroup();
+        await addPeer(BOB);
+        await addPeer(CAROL);
+        await waitFor(() => expect(membersSent(control)).toHaveLength(1));
+        control.sendEnvelope.mockImplementation(async (recipientId: string) => {
+            if (recipientId === BOB) throw new Error('relay refused');
+        });
+
+        fireEvent.click(screen.getByTestId(`remove-peer-${CAROL}`));
+
+        expect(await screen.findByRole('alert')).toHaveTextContent(
+            'Removed, but some people could not be told. They will learn of it with the next change.',
+        );
+        expect(screen.queryByTestId(`member-${CAROL}`)).not.toBeInTheDocument();
+    });
+
+    test('removes a person with no error when there is no connection to tell anyone on', async () => {
+        const gate = makeGate();
+        render(groupView(gate, 0));
+        await createGroup();
+        await addPeer(BOB);
+
+        fireEvent.click(screen.getByTestId(`remove-peer-${BOB}`));
+
+        await waitFor(() => expect(screen.queryByTestId(`member-${BOB}`)).not.toBeInTheDocument());
+        expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    });
+});
