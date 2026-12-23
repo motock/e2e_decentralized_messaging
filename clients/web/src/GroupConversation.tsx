@@ -106,6 +106,12 @@ export interface GroupConversationProps {
     selfRecipientId?: string;
     /** Called once the store holds a group this view listed itself. */
     onGroupListed?: () => void;
+    /**
+     * A connection whose envelopes are delivered as direct messages, for the
+     * invitation sent to each person the group's creator adds. Without it no
+     * invitation is sent.
+     */
+    controlTransport?: Pick<GroupTransport, 'lookupPrekey' | 'sendEnvelope'>;
 }
 
 export const GroupConversation: React.FC<GroupConversationProps> = ({
@@ -115,6 +121,7 @@ export const GroupConversation: React.FC<GroupConversationProps> = ({
     identity: identityProp,
     selfRecipientId,
     onGroupListed,
+    controlTransport,
 }) => {
     const {
         ready,
@@ -136,7 +143,7 @@ export const GroupConversation: React.FC<GroupConversationProps> = ({
         removePeer,
         reAddPeer,
         send,
-    } = useGroupConversation({ transport, sendTransport, storageGate, identity: identityProp, selfRecipientId, onGroupListed });
+    } = useGroupConversation({ transport, sendTransport, storageGate, identity: identityProp, selfRecipientId, onGroupListed, controlTransport });
 
     if (error) {
         return <div role="alert" className="group-error">Group conversation unavailable: {error}</div>;
