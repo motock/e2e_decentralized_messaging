@@ -335,7 +335,7 @@ describe('validatedInviteState', () => {
 
     test.each([
         ['a group id that is not hex', { groupId: 'nope' }],
-        ['a name with a forbidden character', { name: 'Book‮club' }],
+        ['a name with a forbidden character', { name: 'Book\u202eclub' }],
         ['a name that is not in its stored form', { name: ' Book club ' }],
         ['a member that is not a recipient id', { members: [CREATOR, 'alice'] }],
         ['a creator that is not a member', { creatorId: idOf(key(0x77)) }],
