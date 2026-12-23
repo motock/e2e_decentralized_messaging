@@ -40,6 +40,7 @@ import { newGroupOrigin, saveGroupOrigin } from './group_origin';
 import { inviteToGroup } from './group_invite_send';
 import { loadPublishedMembers, publishMembers } from './group_membership';
 import { withPublishedMembers } from './group_membership_apply';
+import { openClosedGroupMessage, storeClosedGroupMessage } from './group_closed_inbox';
 import type { GroupControlTransport } from './group_control_send';
 import { encodeGroupPayload } from './group_wire';
 import { findFrameSender, openGroupFrame, readGroupPayload, signGroupFrame } from './group_message';
@@ -862,6 +863,32 @@ export function useGroupConversation({
                         'This may indicate a tampered or corrupted message.',
                     );
                     return;
+                }
+
+                // Mail for another group this client holds is checked against
+                // that group and kept with its messages. It says nothing about
+                // the open group, so it raises no warning here either way.
+                const closedGate = gateRef.current;
+                if (closedGate && frame.groupId !== (activeGroupIdRef.current ?? unstoredGroupIdRef.current)) {
+                    const closed = await openClosedGroupMessage(closedGate, frame, currentGroup, currentSelf);
+                    if (closed === null) {
+                        console.warn('group message for a group that is not open could not be verified; discarded');
+                        return;
+                    }
+                    if (closed !== 'not-held') {
+                        await storeClosedGroupMessage<GroupMessage>(closedGate, frame.groupId, {
+                            id: Math.random().toString(36).slice(2),
+                            plaintext: closed.payload.text,
+                            timestamp: Date.now(),
+                            decryptResults: {},
+                            sentByMe: false,
+                            senderId: toHex(closed.sender.publicBytes),
+                            senderLabel: shortSenderLabel(closed.sender.publicBytes),
+                            messageId: closed.payload.messageId,
+                            groupId: groupFingerprint(closed.members),
+                        });
+                        return;
+                    }
                 }
 
                 // Decrypt — fail closed. A tampered/corrupted envelope throws
