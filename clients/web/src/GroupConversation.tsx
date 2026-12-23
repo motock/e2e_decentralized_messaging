@@ -1,6 +1,7 @@
 import React from 'react';
 import { SealGlyph } from './design/SealGlyph';
 import { useGroupConversation } from './useGroupConversation';
+import { useSentInviteStatuses, type InviteStatus } from './useSentInviteStatuses';
 import type { IdentityHandle } from '../../../core/bindings/wasm/pkg/index.js';
 import type { StorageGate } from './storage';
 import './GroupConversation.css';
@@ -112,7 +113,15 @@ export interface GroupConversationProps {
      * invitation is sent.
      */
     controlTransport?: Pick<GroupTransport, 'lookupPrekey' | 'sendEnvelope'>;
+    /** Change this value when an answer to an invitation has been stored. */
+    inviteRefreshToken?: number;
 }
+
+const INVITE_STATUS_TEXT: Record<InviteStatus, string> = {
+    invited: 'Invited',
+    joined: 'Joined',
+    declined: 'Declined',
+};
 
 export const GroupConversation: React.FC<GroupConversationProps> = ({
     transport,
@@ -122,6 +131,7 @@ export const GroupConversation: React.FC<GroupConversationProps> = ({
     selfRecipientId,
     onGroupListed,
     controlTransport,
+    inviteRefreshToken = 0,
 }) => {
     const {
         ready,
@@ -143,7 +153,9 @@ export const GroupConversation: React.FC<GroupConversationProps> = ({
         removePeer,
         reAddPeer,
         send,
+        inviteAttempts,
     } = useGroupConversation({ transport, sendTransport, storageGate, identity: identityProp, selfRecipientId, onGroupListed, controlTransport });
+    const inviteStatuses = useSentInviteStatuses(storageGate, `${inviteAttempts}:${inviteRefreshToken}`);
 
     if (error) {
         return <div role="alert" className="group-error">Group conversation unavailable: {error}</div>;
@@ -171,6 +183,14 @@ export const GroupConversation: React.FC<GroupConversationProps> = ({
                             <div key={m.recipientId} data-testid={`member-${m.recipientId}`} className="member-chip in-group">
                                 <SealGlyph value={m.recipientId} size={20} tone="verified" title={`${m.recipientId}'s seal`} />
                                 <span className="member-chip-name">{m.recipientId}</span>
+                                {inviteStatuses.has(m.recipientId) && (
+                                    <span
+                                        data-testid={`member-status-${m.recipientId}`}
+                                        className={`member-chip-status is-${inviteStatuses.get(m.recipientId)}`}
+                                    >
+                                        {INVITE_STATUS_TEXT[inviteStatuses.get(m.recipientId)!]}
+                                    </span>
+                                )}
                                 <button onClick={() => removePeer(m.recipientId)} data-testid={`remove-peer-${m.recipientId}`}>
                                     Remove
                                 </button>
