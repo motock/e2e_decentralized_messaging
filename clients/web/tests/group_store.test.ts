@@ -165,6 +165,35 @@ describe('validatedGroupName', () => {
     test('should_trim_unicode_spaces_around_a_name', () => {
         expect(validatedGroupName('\u2003Book club\u00a0')).toBe('Book club');
     });
+
+    test.each([
+        ['a tag character', 'Book\u{e0041}club'],
+        ['an emoji variation selector', 'Book\ufe0fclub'],
+        ['a supplementary variation selector', 'Book\u{e0100}club'],
+        ['a Mongolian variation selector', 'Book\u180bclub'],
+        ['an invisible Khmer vowel', 'Book\u17b4club'],
+        ['an invisible musical format character', 'Book\u{1d173}club'],
+        ['an interlinear annotation mark', 'Book\ufff9club'],
+        ['a shorthand format control', 'Book\u{1bca0}club'],
+    ])('should_reject_%s_inside_a_name', (_label, name) => {
+        expect(() => validatedGroupName(name)).toThrow('invalid group name');
+    });
+
+    test('should_reject_a_name_that_is_only_a_blank_braille_pattern', () => {
+        expect(() => validatedGroupName('\u2800')).toThrow('invalid group name');
+    });
+
+    test('should_reject_a_heart_emoji_that_needs_a_variation_selector', () => {
+        expect(() => validatedGroupName('Book club \u2764\ufe0f')).toThrow('invalid group name');
+    });
+
+    test('should_accept_a_heart_symbol_without_a_variation_selector', () => {
+        expect(validatedGroupName('Book club \u2764')).toBe('Book club \u2764');
+    });
+
+    test('should_accept_a_braille_pattern_that_has_dots', () => {
+        expect(validatedGroupName('\u2801')).toBe('\u2801');
+    });
 });
 
 describe('validatedGroupIndex', () => {

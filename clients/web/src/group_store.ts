@@ -74,9 +74,15 @@ export function isGroupId(value: unknown): value is string {
  *    nothing.
  *  - U+2028/U+2029 (line and paragraph separators).
  *  - Lone surrogates: not text, and they do not survive encoding.
+ *  - Every other character Unicode marks as ignorable by default (tag
+ *    characters, variation selectors and the rest): drawn as nothing, so two
+ *    different names look the same. This refuses the few emoji that are only
+ *    emoji with a variation selector after them.
+ *  - U+2800 (the Braille pattern with no dots) and U+FFF9-U+FFFB
+ *    (interlinear annotation marks): also drawn as nothing.
  */
 const FORBIDDEN_NAME_CHARS =
-    /[\u0000-\u001f\u007f-\u009f\u00ad\u034f\u061c\u115f\u1160\u180e\u200b-\u200f\u2028-\u202e\u2060-\u2069\u3164\ufeff\uffa0]|\p{Cs}/u;
+    /[\u0000-\u001f\u007f-\u009f\u00ad\u034f\u061c\u115f\u1160\u180e\u200b-\u200f\u2028-\u202e\u2060-\u2069\u2800\u3164\ufeff\uffa0\ufff9-\ufffb]|\p{Cs}|\p{Default_Ignorable_Code_Point}/u;
 
 /**
  * The name in its stored form (trimmed, composed), or an error.
