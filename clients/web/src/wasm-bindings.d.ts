@@ -120,6 +120,8 @@ declare module '*/core/bindings/wasm/pkg/index.js' {
     signature: Uint8Array,
   ): void;
 
+  export function derive_group_id(creatorKey: Uint8Array, salt: Uint8Array): Uint8Array;
+
  export function derive_safety_number(
    localIdentityKey: Uint8Array,
    remoteIdentityKey: Uint8Array,
