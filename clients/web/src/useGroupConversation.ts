@@ -1029,7 +1029,49 @@ export function useGroupConversation({
     // Invite a person who was just added. Only a group's creator invites
     // (inviteToGroup sends nothing for any other group). The person is in the
     // group either way, so a failed invitation is reported, not undone.
-    const inviteMember = async (recipientId: string, members: RealMember[]) => {
+    const inviteMember = (recipientId: string, members: RealMember[]) =>
+        queueMembershipChange(() => sendInvite(recipientId, members));
+
+    // Messages about a change to the member list go out one change at a time.
+    // Each change reads the group's revision and stores the next one, so two
+    // changes running at once could give one revision to two different lists.
+    const membershipQueueRef = useRef<Promise<void>>(Promise.resolve());
+    const queueMembershipChange = (tell: () => Promise<void>): Promise<void> => {
+        // Neither kind of change rejects: each reports its own failure.
+        membershipQueueRef.current = membershipQueueRef.current.then(tell);
+        return membershipQueueRef.current;
+    };
+
+    // Tell the remaining members, and the removed person, that the creator
+    // removed someone. The list without them takes a new revision, so a list
+    // from before the removal can never put them back. Only a group's creator
+    // sends one (publishMembers sends nothing for any other group).
+    const tellOfRemoval = async (removedId: string, members: RealMember[]) => {
+        const gate = gateRef.current;
+        const groupId = activeGroupIdRef.current;
+        const transport = controlTransportRef.current;
+        if (!gate || !groupId || !transport || !selfIdentity || !selfRecipientId) return;
+        try {
+            await groupListedRef.current;
+            const notTold = await publishMembers({
+                gate,
+                identity: selfIdentity,
+                selfRecipientId,
+                groupId,
+                members: [selfRecipientId, ...members.map((member) => member.recipientId)],
+                recipients: [...members.map((member) => member.recipientId), removedId],
+                isNewRevision: true,
+                transport,
+            });
+            if (notTold !== 'not-creator' && notTold.length > 0) {
+                setPeerError('Removed, but some people could not be told. They will learn of it with the next change.');
+            }
+        } catch {
+            setPeerError('Removed, but the others could not be told.');
+        }
+    };
+
+    const sendInvite = async (recipientId: string, members: RealMember[]) => {
         const gate = gateRef.current;
         const groupId = activeGroupIdRef.current;
         const transport = controlTransportRef.current;
@@ -1165,6 +1207,7 @@ export function useGroupConversation({
             prev.some((m) => m.recipientId === recipientId) ? prev : [...prev, member],
         );
         void persistGroupState(updatedMembers, updatedGroup);
+        void queueMembershipChange(() => tellOfRemoval(recipientId, updatedMembers));
     };
 
     // The group handle with `member`, and every device key tracked for them,

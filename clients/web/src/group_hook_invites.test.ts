@@ -278,8 +278,8 @@ describe('adding a person to a group this client created', () => {
 
         act(() => view.result.current.reAddPeer(ALICE));
 
-        await waitFor(() => expect(control.sent).toHaveLength(2));
-        expect(control.sent[1].control).toMatchObject({ type: 'invite', revision: 2, members: [SELF, ALICE] });
+        await waitFor(() => expect(control.sent).toHaveLength(3));
+        expect(control.sent[2].control).toMatchObject({ type: 'invite', revision: 3, members: [SELF, ALICE] });
     });
 
     it('sends no invitation when the relay returns a key that is not theirs', async () => {
