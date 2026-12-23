@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import {
     establish_session_from_bundle,
     encrypt_message_sealed,
-    decrypt_message_sealed,
+    decrypt_message_sealed_with_sender,
     bundle_identity_key_bytes,
     fanout_establish,
     fanout_encrypt_sealed,
@@ -22,6 +22,7 @@ import { connectRelays, getRelayWsUrls } from './multi_relay_transport';
 import { relayAuthSignerFor } from './relay_auth';
 import { bytesToBase64 } from './base64';
 import { recipientIdToPublicBytes, type PersistedIdentity } from './identity';
+import { decodeGroupControl, encodeDirectText, isGroupControl, type GroupControl } from './group_control';
 import './Conversation.css';
 
 /**
@@ -158,6 +159,13 @@ export interface ConversationProps {
      * linked devices are >= 1. Ignored unless `accountHandle` is also set.
      */
     deviceId?: number;
+    /**
+     * Called for every well-formed group control message (an invitation, or an
+     * answer to one) found in 1:1 mail, with the identity key of the device
+     * the session authenticated as its sender. A control message is never
+     * shown as message text, whether or not this is supplied.
+     */
+    onGroupControl?: (control: GroupControl, senderKey: Uint8Array) => void;
 }
 
 // StoreName is a type, not a runtime object - 'messages' is a plain string
@@ -199,6 +207,7 @@ export const Conversation: React.FC<ConversationProps> = ({
     deviceList,
     accountHandle,
     deviceId,
+    onGroupControl,
 }) => {
     const [messages, setMessages] = useState<Message[]>([]);
     const [peerId, setPeerId] = useState('');
@@ -256,6 +265,10 @@ export const Conversation: React.FC<ConversationProps> = ({
     // `receiverSession === undefined` and every poll would bail out early.
     const receiverSessionPropRef = useRef<InstanceType<typeof SessionHandle> | undefined>(undefined);
     receiverSessionPropRef.current = receiverSession;
+    // Read through a ref for the same reason: the receive loop must call the
+    // latest handler without restarting when the caller passes a new one.
+    const onGroupControlRef = useRef(onGroupControl);
+    onGroupControlRef.current = onGroupControl;
     // Set of envelope byte-strings already processed, to dedup across polls (the relay
     // may return the same envelope on consecutive pickups until it's consumed).
     const seenEnvelopesRef = useRef<Set<string>>(new Set());
@@ -394,8 +407,11 @@ export const Conversation: React.FC<ConversationProps> = ({
                 // Decrypt — fail closed. A tampered/corrupted envelope throws here;
                 // we surface a warning and never render any plaintext.
                 let plaintext: Uint8Array;
+                let senderKey: Uint8Array;
                 try {
-                    plaintext = decrypt_message_sealed(receiverSessionRef.current, envelope);
+                    const opened = decrypt_message_sealed_with_sender(receiverSessionRef.current, envelope);
+                    plaintext = opened.plaintext;
+                    senderKey = opened.sender_identity_key;
                 } catch (e) {
                     const msg = describeError(e);
                     console.warn('decrypt failed for picked-up envelope', { error: msg });
@@ -425,6 +441,15 @@ export const Conversation: React.FC<ConversationProps> = ({
                     setPersistenceWarning(
                         'Session state could not be saved. Messages received after a reload may fail to decrypt.',
                     );
+                }
+                // A group control message is for the group code, never for the
+                // thread: it is handed on if it is well formed and dropped if
+                // not. The session state above was saved first either way,
+                // because the ratchet advanced.
+                if (isGroupControl(plaintext)) {
+                    const control = decodeGroupControl(plaintext);
+                    if (control !== null) onGroupControlRef.current?.(control, senderKey);
+                    return;
                 }
                 const body = new TextDecoder().decode(plaintext);
                 const msg: Message = {
@@ -491,6 +516,16 @@ export const Conversation: React.FC<ConversationProps> = ({
         const trimmedInput = input.trim();
         if (!identity || !trimmedPeerId || !trimmedInput || sending) return;
 
+        // Checked before anything is looked up or established, so text that
+        // cannot be sent changes nothing. Both send paths below encode the
+        // text the same way.
+        try {
+            encodeDirectText(trimmedInput);
+        } catch {
+            setStatus('This message contains text that cannot be sent');
+            return;
+        }
+
         // DR-6: with a verified device list present, one plaintext fans out to
         // one envelope per device (spec/v0.md §8.3). With no list (or an empty
         // one) the send is exactly the legacy single-recipient behaviour —
@@ -503,7 +538,7 @@ export const Conversation: React.FC<ConversationProps> = ({
             setSending(true);
             setStatus('');
             try {
-                const plaintextBytes = new TextEncoder().encode(trimmedInput);
+                const plaintextBytes = encodeDirectText(trimmedInput);
                 const inputs = devices.map(
                     (entry) =>
                         // expected_identity_key_bytes is the key the PRIMARY
@@ -656,10 +691,9 @@ export const Conversation: React.FC<ConversationProps> = ({
                 onRemoteIdentityKeyChange?.(trimmedPeerId, remoteIdentityKey);
             }
 
-            const plaintextBytes = new TextEncoder().encode(trimmedInput);
             let envelope: Uint8Array;
             try {
-                envelope = encrypt_message_sealed(peerSession.session, plaintextBytes);
+                envelope = encrypt_message_sealed(peerSession.session, encodeDirectText(trimmedInput));
             } catch (e) {
                 setStatus(`Encrypt failed: ${describeError(e)}`);
                 return;
