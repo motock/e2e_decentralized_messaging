@@ -1,6 +1,7 @@
 // Real-browser smoke test: three Chrome profiles talk through a real relay. It covers a message
-// each way, a second new contact reaching the same person, a reload, a three-person group, and
-// linking a second device that then receives the account's mail.
+// each way, a second new contact reaching the same person, a reload, a three-person group (with a
+// member removed, added back, and another leaving), and linking a second device that then receives
+// the account's mail.
 //
 // The unit tests run in Node, where the page's Content-Security-Policy does not apply and Node
 // globals such as `Buffer` exist. This script loads the built `dist/` in headless Chrome instead,
@@ -312,6 +313,35 @@ async function main() {
         await waitFor(alice, pageShows('smoke: bob to the group'), "bob's group message");
         await waitFor(carol, pageShows('smoke: bob to the group'), "bob's group message");
         console.log('browser smoke: three profiles exchanged group messages');
+
+        // The creator removes a member: they are told, and the next message does not reach them.
+        await waitFor(alice, clickTestId(`remove-peer-${carolId}`), "carol's Remove button");
+        await waitFor(carol, hasTestId('group-removed-notice'), 'the notice of having been removed');
+        await sendGroupMessage(alice, 'smoke: alice without carol');
+        await waitFor(bob, pageShows('smoke: alice without carol'), "alice's message after the removal");
+        await sleep(6000); // one more poll of carol's mailbox
+        if (await carol.evaluate(pageShows('smoke: alice without carol'))) fail('a removed member read a later message');
+        console.log('browser smoke: a removed member was told and read nothing more');
+
+        // The creator adds them back: they join again and messages flow both ways.
+        await waitFor(alice, clickTestId(`add-peer-${carolId}`), "carol's Add button");
+        await joinInvitedGroup(carol, aliceId, [aliceId, bobId]);
+        await sendGroupMessage(carol, 'smoke: carol is back');
+        await waitFor(alice, pageShows('smoke: carol is back'), "carol's message after rejoining");
+        await waitFor(bob, pageShows('smoke: carol is back'), "carol's message after rejoining");
+        console.log('browser smoke: a removed member was added back and rejoined');
+
+        // A member leaves: the creator's client takes them out and the others follow.
+        await waitFor(bob, clickTestId('leave-group-button'), 'the Leave group button');
+        await waitFor(bob, clickTestId('confirm-leave-button'), 'the button that confirms leaving');
+        await waitFor(bob, hasTestId('group-left-notice'), 'the notice of having left');
+        await waitFor(alice, `!${hasTestId(`member-${bobId}`)}`, "bob's removal from alice's member list");
+        await waitFor(carol, `!${hasTestId(`member-${bobId}`)}`, "bob's removal from carol's member list");
+        await sendGroupMessage(alice, 'smoke: alice after bob left');
+        await waitFor(carol, pageShows('smoke: alice after bob left'), "alice's message after bob left");
+        await sleep(6000); // one more poll of bob's mailbox
+        if (await bob.evaluate(pageShows('smoke: alice after bob left'))) fail('a member who left read a later message');
+        console.log('browser smoke: a member left and the others stopped sending to them');
 
         // Alice becomes a second device of bob's account. Carol learns bob's new device list when
         // she enters his id again, so she starts from a fresh page; her first message must then
