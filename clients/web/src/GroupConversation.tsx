@@ -104,6 +104,8 @@ export interface GroupConversationProps {
      * addressed to this ID. Omitting either prop fails closed.
      */
     selfRecipientId?: string;
+    /** Called once the store holds a group this view listed itself. */
+    onGroupListed?: () => void;
 }
 
 export const GroupConversation: React.FC<GroupConversationProps> = ({
@@ -112,6 +114,7 @@ export const GroupConversation: React.FC<GroupConversationProps> = ({
     storageGate,
     identity: identityProp,
     selfRecipientId,
+    onGroupListed,
 }) => {
     const {
         ready,
@@ -133,7 +136,7 @@ export const GroupConversation: React.FC<GroupConversationProps> = ({
         removePeer,
         reAddPeer,
         send,
-    } = useGroupConversation({ transport, sendTransport, storageGate, identity: identityProp, selfRecipientId });
+    } = useGroupConversation({ transport, sendTransport, storageGate, identity: identityProp, selfRecipientId, onGroupListed });
 
     if (error) {
         return <div role="alert" className="group-error">Group conversation unavailable: {error}</div>;

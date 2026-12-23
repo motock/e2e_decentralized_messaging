@@ -4,6 +4,7 @@ import { Conversation } from './Conversation';
 import { SafetyNumberVerification } from './SafetyNumberVerification';
 import { BackupPanel } from './BackupPanel';
 import { GroupConversation } from './GroupConversation';
+import { GroupList } from './GroupList';
 import { DeviceLinking } from './DeviceLinking';
 import { ensureWasmInit } from './wasm_init';
 import {
@@ -338,6 +339,13 @@ export default function App({ deviceList: deviceListProp }: { deviceList?: Devic
     const [relayUrl, setRelayUrl] = React.useState<string>(() => getRelayWsUrls().join(', '));
     const [copied, setCopied] = React.useState(false);
     const [view, setView] = React.useState<ViewId>('direct');
+    // The group view is rebuilt when the user opens another group from the
+    // list (it reads the open group from the store as it starts), and the list
+    // is read again when the group view lists a group itself.
+    const [groupViewKey, setGroupViewKey] = React.useState(0);
+    const [groupListRefresh, setGroupListRefresh] = React.useState(0);
+    const showOpenedGroup = React.useCallback(() => setGroupViewKey((key) => key + 1), []);
+    const refreshGroupList = React.useCallback(() => setGroupListRefresh((token) => token + 1), []);
     // The active direct-conversation peer and their real remote identity key, reported by
     // Conversation once a session has been established (lookup_prekey + establish_session_from_bundle)
     // — see Conversation's onRemoteIdentityKeyChange prop. SafetyNumberVerification renders this
@@ -986,13 +994,24 @@ export default function App({ deviceList: deviceListProp }: { deviceList?: Devic
                                     />
                                 )}
                                 {view === 'group' && (
-                                    <GroupConversation
-                                        identity={identity?.handle as unknown as GroupIdentity}
-                                        selfRecipientId={recipientId ?? undefined}
-                                        storageGate={sessionGate}
-                                        transport={groupTransport}
-                                        sendTransport={groupSendTransport}
-                                    />
+                                    <div className="groups-pane">
+                                        {sessionGate && (
+                                            <GroupList
+                                                gate={sessionGate}
+                                                onGroupOpened={showOpenedGroup}
+                                                refreshToken={groupListRefresh}
+                                            />
+                                        )}
+                                        <GroupConversation
+                                            key={groupViewKey}
+                                            identity={identity?.handle as unknown as GroupIdentity}
+                                            selfRecipientId={recipientId ?? undefined}
+                                            storageGate={sessionGate}
+                                            transport={groupTransport}
+                                            sendTransport={groupSendTransport}
+                                            onGroupListed={refreshGroupList}
+                                        />
+                                    </div>
                                 )}
                                 {view === 'link' && (
                                     <SafetyNumberErrorBoundary>

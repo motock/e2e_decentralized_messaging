@@ -294,6 +294,12 @@ export interface UseGroupConversationArgs
      */
     discovery?: DiscoveryTransport;
     /**
+     * Called once the store holds a group this hook listed itself (creating a
+     * group when none was open), so a list of groups shown beside this view
+     * can read the store again.
+     */
+    onGroupListed?: () => void;
+    /**
      * The sender's own account handle (the discovery key its signed device list
      * is published under). Defaults to `selfRecipientId`, which is the account
      * handle this app uses (`App.tsx` passes `identity.recipientId` as the
@@ -335,7 +341,10 @@ export function useGroupConversation({
     currentDeviceId,
     accountHandle,
     deviceId,
+    onGroupListed,
 }: UseGroupConversationArgs) {
+    const onGroupListedRef = useRef(onGroupListed);
+    onGroupListedRef.current = onGroupListed;
     const [ready, setReady] = useState(false);
     const [error, setError] = useState<string | null>(null);
     const [selfIdentity, setSelfIdentity] = useState<InstanceType<typeof IdentityHandle> | null>(null);
@@ -964,7 +973,9 @@ export function useGroupConversation({
         if (gate && loadedRef.current && !isReusingListedGroup) {
             const groupId = newGroupId();
             activeGroupIdRef.current = groupId;
-            groupListedRef.current = addGroup(gate, DEFAULT_GROUP_NAME, groupId).then(() => undefined);
+            groupListedRef.current = addGroup(gate, DEFAULT_GROUP_NAME, groupId).then(() => {
+                onGroupListedRef.current?.();
+            });
             groupListedRef.current.catch(() => {});
         }
         setGroup(newGroup);
