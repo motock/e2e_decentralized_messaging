@@ -340,17 +340,43 @@ security posture.
 
 ## Group conversations
 
-Groups have no invitation or join step. A person sees a group's messages only
-after creating the group in their own client and adding every other member, so
-**every** member does this in the **Group** view:
+One person creates a group and invites the others. Only that person, the
+group's creator, can add or remove members.
+
+The creator, in the **Group** view:
 
 1. Click **Create Group**.
 2. For each other member, paste their recipient ID into the **Recipient ID**
-   field and click **Add Peer**. Each one must appear in the member list.
+   field and click **Add Peer**. Each one appears in the member list, marked
+   as invited until they answer.
 
-Once every member lists the same people, a message that one of them sends
-appears for the others. A member who has not done this sees nothing and gets no
-notice of having been added.
+Each invited person, in the **Group** view:
+
+1. An invitation appears, naming the group and showing "Invited by" with the
+   creator's recipient ID and whether that contact is verified.
+2. Click **Join** (or **Decline**). After joining, the member list shows
+   everyone in the group and messages flow both ways.
+
+After that:
+
+- **Removing a member.** The creator clicks **Remove** next to them. The
+  removed person sees a notice, keeps the history, and can no longer write or
+  read new messages. The creator can add them back, which sends a new
+  invitation.
+- **Leaving.** A member clicks **Leave group** and confirms. They keep the
+  history but can no longer write or read new messages. The creator is not
+  offered this.
+
+Limits to know when testing:
+
+- Group mail is fetched only while the **Group** view is open.
+- A leave reaches the other members when the creator's client has that group
+  open: the creator's client removes the person and tells everyone. Until
+  then the others still list them.
+- Messages sent to a group before an invited person answers are kept for them
+  (up to 32) and shown once they join.
+- A message for a group this device has not joined, and is not invited to, is
+  not read. The view says so.
 
 ## Known limits
 
