@@ -41,6 +41,7 @@ import { inviteToGroup } from './group_invite_send';
 import { loadPublishedMembers, publishMembers } from './group_membership';
 import { withPublishedMembers } from './group_membership_apply';
 import { openClosedGroupMessage, storeClosedGroupMessage } from './group_closed_inbox';
+import { holdGroupMail, takeHeldGroupMail } from './group_held_mail';
 import { loadLeftGroup } from './group_leave';
 import type { GroupControlTransport } from './group_control_send';
 import { encodeGroupPayload } from './group_wire';
@@ -792,11 +793,13 @@ export function useGroupConversation({
         let cancelled = false;
         let timer: ReturnType<typeof setInterval> | null = null;
         const POLL_INTERVAL_MS = 5000;
+        let heldMailBudget = 64;
 
         async function pollOnce() {
             if (cancelled) return;
             if (pollInFlightRef.current) return; // skip overlapping poll
             pollInFlightRef.current = true;
+            let isFromHeldMail = false;
             try {
                 await ensureWasmInit();
 
@@ -809,9 +812,14 @@ export function useGroupConversation({
                 const currentSelf = selfIdentityRef.current;
                 if (!currentGroup || !currentSelf) return;
 
-                const picked = await runTransportOp(() =>
-                    transportRef.current.pickupEnvelope(receiveAddress!),
-                );
+                // Mail kept from before this client joined its group is read
+                // first, exactly as if the relay had just delivered it.
+                const heldGate = gateRef.current;
+                const held = heldGate ? await takeHeldGroupMail(heldGate).catch(() => null) : null;
+                isFromHeldMail = held !== null;
+                const picked =
+                    held ??
+                    (await runTransportOp(() => transportRef.current.pickupEnvelope(receiveAddress!)));
 
                 // ── Envelope-kind routing (GRP-6, out-of-band) ──────────────
                 // The kind travels as a sibling field of the relay's
@@ -888,6 +896,12 @@ export function useGroupConversation({
                             messageId: closed.payload.messageId,
                             groupId: groupFingerprint(closed.members),
                         });
+                        return;
+                    }
+                    // Mail for a group this client is invited to waits, unread,
+                    // for the answer. It may be delivered again after that.
+                    if ((await holdGroupMail(closedGate, frame.groupId, envelope)) === 'held') {
+                        seenEnvelopesRef.current.delete(envelopeKey);
                         return;
                     }
                 }
@@ -998,6 +1012,12 @@ export function useGroupConversation({
                 console.warn('pickup_envelope poll failed', { error: msg });
             } finally {
                 pollInFlightRef.current = false;
+                // Kept mail is read one after another, not one per interval,
+                // but never without end: past the budget the interval takes over.
+                if (isFromHeldMail && heldMailBudget > 0) {
+                    heldMailBudget -= 1;
+                    void pollOnce();
+                }
             }
         }
 
