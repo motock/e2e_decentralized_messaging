@@ -38,6 +38,8 @@ import {
 } from './group_store';
 import { newGroupOrigin, saveGroupOrigin } from './group_origin';
 import { inviteToGroup } from './group_invite_send';
+import { loadPublishedMembers, publishMembers } from './group_membership';
+import { withPublishedMembers } from './group_membership_apply';
 import type { GroupControlTransport } from './group_control_send';
 import { encodeGroupPayload } from './group_wire';
 import { findFrameSender, openGroupFrame, readGroupPayload, signGroupFrame } from './group_message';
@@ -309,6 +311,8 @@ export interface UseGroupConversationArgs
      * invitation is sent.
      */
     controlTransport?: GroupControlTransport;
+    /** Change this value when a member list from a group's creator has been stored. */
+    membershipRefreshToken?: number;
     /**
      * The sender's own account handle (the discovery key its signed device list
      * is published under). Defaults to `selfRecipientId`, which is the account
@@ -353,6 +357,7 @@ export function useGroupConversation({
     deviceId,
     onGroupListed,
     controlTransport,
+    membershipRefreshToken = 0,
 }: UseGroupConversationArgs) {
     const onGroupListedRef = useRef(onGroupListed);
     onGroupListedRef.current = onGroupListed;
@@ -1045,6 +1050,26 @@ export function useGroupConversation({
         } finally {
             setInviteAttempts((count) => count + 1);
         }
+        // The invitation gave this change its revision; the people already in
+        // the group are sent the same list at that revision. The change has
+        // been made, so someone who could not be told is reported.
+        try {
+            const notTold = await publishMembers({
+                gate,
+                identity: selfIdentity,
+                selfRecipientId,
+                groupId,
+                members: [selfRecipientId, ...members.map((member) => member.recipientId)],
+                recipients: members.map((member) => member.recipientId).filter((id) => id !== recipientId),
+                isNewRevision: false,
+                transport,
+            });
+            if (notTold !== 'not-creator' && notTold.length > 0) {
+                setPeerError('Added, but some members could not be told. They will learn of it with the next change.');
+            }
+        } catch {
+            setPeerError('Added, but the other members could not be told.');
+        }
     };
 
     // Add a real peer by recipient ID: look up their prekey bundle via the
@@ -1132,7 +1157,21 @@ export function useGroupConversation({
         if (!group) return;
         const member = realMembers.find((m) => m.recipientId === recipientId);
         if (!member) return; // already removed — no-op, not an error
-        let updatedGroup = group_remove_member(group, member.publicBytes);
+        const updatedGroup = removeFromGroup(group, member);
+        setGroup(updatedGroup);
+        const updatedMembers = realMembers.filter((m) => m.recipientId !== recipientId);
+        setRealMembers(updatedMembers);
+        setRemovedRealMembers((prev) =>
+            prev.some((m) => m.recipientId === recipientId) ? prev : [...prev, member],
+        );
+        void persistGroupState(updatedMembers, updatedGroup);
+    };
+
+    // The group handle with `member`, and every device key tracked for them,
+    // removed.
+    const removeFromGroup = (handle: GroupHandle, member: RealMember): GroupHandle => {
+        const recipientId = member.recipientId;
+        let updatedGroup = group_remove_member(handle, member.publicBytes);
         // Evict the removed member's tracked device keys now. Leaving them for
         // the next send would keep a removed member's linked devices able to
         // decrypt that message; the send-time sweep is the second line of
@@ -1152,14 +1191,39 @@ export function useGroupConversation({
             updatedGroup = group_remove_member(updatedGroup, tracked.identityKey);
         }
         for (const hex of purgedKeys) rosterDeviceKeysRef.current.delete(hex);
-        setGroup(updatedGroup);
-        const updatedMembers = realMembers.filter((m) => m.recipientId !== recipientId);
-        setRealMembers(updatedMembers);
-        setRemovedRealMembers((prev) =>
-            prev.some((m) => m.recipientId === recipientId) ? prev : [...prev, member],
-        );
-        void persistGroupState(updatedMembers, updatedGroup);
+        return updatedGroup;
     };
+
+    // Bring the group in line with the member list its creator published:
+    // once loaded, and whenever a newer list has been stored. The list was
+    // checked when it was accepted (from the creator, newer than the last).
+    useEffect(() => {
+        if (!ready) return;
+        let cancelled = false;
+        void (async () => {
+            const gate = gateRef.current;
+            const groupId = activeGroupIdRef.current;
+            if (!gate || !groupId || !selfRecipientId) return;
+            let published;
+            try {
+                published = await loadPublishedMembers(gate, groupId);
+            } catch {
+                console.warn('group: the stored member list could not be read');
+                return;
+            }
+            const held = groupRef.current;
+            if (cancelled || published === null || !held) return;
+            const next = withPublishedMembers(published, selfRecipientId, held, knownMembersRef.current, removeFromGroup);
+            if (next === null) return;
+            setGroup(next.group);
+            setRealMembers(next.members);
+            setRemovedRealMembers((prev) => prev.filter((m) => !next.added.includes(m.recipientId)));
+            void persistGroupState(next.members, next.group);
+        })();
+        return () => {
+            cancelled = true;
+        };
+    }, [ready, membershipRefreshToken]);
 
     // Re-add a previously-removed real peer. The public key is already known
     // (looked up when first added), so no new lookupPrekey call is needed.

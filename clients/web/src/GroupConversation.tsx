@@ -113,7 +113,7 @@ export interface GroupConversationProps {
      * invitation is sent.
      */
     controlTransport?: Pick<GroupTransport, 'lookupPrekey' | 'sendEnvelope'>;
-    /** Change this value when an answer to an invitation has been stored. */
+    /** Change this value when a received control message changed what is stored. */
     inviteRefreshToken?: number;
 }
 
@@ -154,7 +154,7 @@ export const GroupConversation: React.FC<GroupConversationProps> = ({
         reAddPeer,
         send,
         inviteAttempts,
-    } = useGroupConversation({ transport, sendTransport, storageGate, identity: identityProp, selfRecipientId, onGroupListed, controlTransport });
+    } = useGroupConversation({ transport, sendTransport, storageGate, identity: identityProp, selfRecipientId, onGroupListed, controlTransport, membershipRefreshToken: inviteRefreshToken });
     const inviteStatuses = useSentInviteStatuses(storageGate, `${inviteAttempts}:${inviteRefreshToken}`);
 
     if (error) {
