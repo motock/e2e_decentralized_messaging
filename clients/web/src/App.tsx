@@ -48,6 +48,7 @@ import {
 import { revokeDevice } from './revocation';
 import type { GroupControl } from './group_control';
 import { receiveGroupControl } from './group_control_inbox';
+import { GroupInvites } from './GroupInvites';
 import { usePeerLookupTransport } from './usePeerLookupTransport';
 import {
     restoreOwnDeviceList,
@@ -348,6 +349,13 @@ export default function App({ deviceList: deviceListProp }: { deviceList?: Devic
     const [groupListRefresh, setGroupListRefresh] = React.useState(0);
     const showOpenedGroup = React.useCallback(() => setGroupViewKey((key) => key + 1), []);
     const refreshGroupList = React.useCallback(() => setGroupListRefresh((token) => token + 1), []);
+    // Changes when a received control message changed the stored invitations.
+    const [groupInvitesRefresh, setGroupInvitesRefresh] = React.useState(0);
+    // Joining a group lists it and makes it the open one.
+    const showJoinedGroup = React.useCallback(() => {
+        refreshGroupList();
+        showOpenedGroup();
+    }, [refreshGroupList, showOpenedGroup]);
     // The active direct-conversation peer and their real remote identity key, reported by
     // Conversation once a session has been established (lookup_prekey + establish_session_from_bundle)
     // — see Conversation's onRemoteIdentityKeyChange prop. SafetyNumberVerification renders this
@@ -914,9 +922,14 @@ export default function App({ deviceList: deviceListProp }: { deviceList?: Devic
                 control,
                 senderKey,
                 now: Date.now(),
-            }).catch(() => {
-                console.warn('group: a received control message could not be stored');
-            });
+            }).then(
+                (isChanged) => {
+                    if (isChanged) setGroupInvitesRefresh((token) => token + 1);
+                },
+                () => {
+                    console.warn('group: a received control message could not be stored');
+                },
+            );
         },
         [sessionGate, identity],
     );
@@ -1014,6 +1027,16 @@ export default function App({ deviceList: deviceListProp }: { deviceList?: Devic
                             <div className="view-content">
                                 {view === 'group' && (
                                     <div className="groups-pane">
+                                        {sessionGate && identity && (
+                                            <GroupInvites
+                                                gate={sessionGate}
+                                                identity={identity.handle as never}
+                                                selfRecipientId={identity.recipientId}
+                                                transport={groupControlTransport}
+                                                onJoined={showJoinedGroup}
+                                                refreshToken={groupInvitesRefresh}
+                                            />
+                                        )}
                                         {sessionGate && (
                                             <GroupList
                                                 gate={sessionGate}
