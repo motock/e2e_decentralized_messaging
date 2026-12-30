@@ -34,7 +34,7 @@
     "vite": "^8.0.0"
   },
   "dependencies": {
-    "@fontsource/ibm-plex-mono": "^5.2.7",
+    "@fontsource/ibm-plex-mono": "^6.0.0",
     "@fontsource/ibm-plex-sans": "^5.2.8",
     "hash-wasm": "^4.12.0"
   }
