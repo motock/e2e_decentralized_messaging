@@ -101,8 +101,6 @@ Split by concern before adding more to them:
 
 ## 10. Housekeeping
 
-- Close Dependabot PR #249 (`@testing-library/jest-dom` 7 to 8) without
-  merging; it was reviewed on 2026-12-21 and should not go in as it is.
 - `core/bindings/wasm/src/lib.rs` line 536 still says the sender's public key
   seeds the initial chain key. That was the defect fixed by GRP-1 and GRP-2;
   the comment is stale and misleads readers.
